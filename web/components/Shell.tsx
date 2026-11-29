@@ -6,6 +6,7 @@ import { api, tokens } from "@/lib/api";
 import { useAccess, useApi, useCan } from "@/lib/hooks";
 import { locate, NAV } from "@/lib/nav";
 import { setTheme as saveTheme } from "@/lib/theme";
+import { GlobalSearch } from "./GlobalSearch";
 import { Icon } from "./ui";
 
 /** Closes when a click lands outside `ref`, or on Escape. */
@@ -184,6 +185,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </div>
           )}
+          <GlobalSearch />
           <ThemeToggle />
           <Link className="icon-btn boxed" href="/notifications" aria-label="Notifications">
             <Icon name="notifications" />

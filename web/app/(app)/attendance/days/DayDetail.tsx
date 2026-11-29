@@ -10,7 +10,7 @@ const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: x.replace(/_/g,
 export type Day = {
   employee: { id: string; employee_code: string; full_name: string };
   employee_id: string; work_date: string; version: number; state: string; status: string;
-  shift: { code?: string; start_time?: string; end_time?: string } | null;
+  shift: { code?: string; start?: string; end?: string } | null;
   first_in: string | null; last_out: string | null; net_minutes: number | null; late_minutes: number; early_minutes: number;
   late_mark: boolean; early_mark: boolean; deduction_days: number; flags: string[]; branch: { short_code: string };
 };

@@ -650,7 +650,7 @@ function ColFilter({ values, picked, at, onApply, onClose }: { values: string[];
  * already loaded; cards on phones. Columns whose cell is plain text or a number sort, search and export by it.
  * shortcut: search/sort/paging cover only the loaded rows; server-side filters stay above the table.
  */
-export function Table<T>({ rows, cols, onRow, empty, name = "export", search = true, exports = true, fill = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean; fill?: boolean }) {
+export function Table<T>({ rows, cols, onRow, empty, name, search = true, exports = true, fill = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean; fill?: boolean }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ i: number; asc: boolean } | null>(null);
   const [hidden, setHidden] = useState<Record<number, boolean>>({});
@@ -677,15 +677,10 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
     window.addEventListener("resize", fit);
     return () => { ro.disconnect(); window.removeEventListener("resize", fit); };
   }, [fill, rows]);
-  // PDF: render every row into the print view, then open the browser's print (Save as PDF). print() blocks until closed.
-  const [printing, setPrinting] = useState<T[] | null>(null);
   // With filters or search on, an export first asks: the filtered rows or all of them.
   const [ask, setAsk] = useState<null | "csv" | "pdf">(null);
-  useEffect(() => {
-    if (!printing) return;
-    window.print();
-    setPrinting(null);
-  }, [printing]);
+  // Download name: the table's name, else the page title; no characters Windows rejects in file names.
+  const fileName = () => (name || document.querySelector("h1")?.textContent || "export").replace(/[\\/:*?"<>|]/g, "-");
   useEffect(() => {
     if (!menu) return;
     const down = (e: MouseEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
@@ -727,38 +722,48 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
     const body = [line(useful.map((c) => label(c.h, c.i))), ...out.map((r) => line(useful.map((c) => plain(c.c(r)) ?? "")))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" }));
-    a.download = `${name}.csv`;
+    a.download = `${fileName()}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
   const go = (kind: "csv" | "pdf", out: T[]) => {
     setAsk(null);
     if (kind === "csv") csv(out);
-    else setPrinting(out);
+    else pdf(out, out === list ? applied() : "");
   };
   const exportAs = (kind: "csv" | "pdf") => (list.length !== rows.length ? setAsk(kind) : go(kind, list)); // ask only when filters hide some rows
+  // What the filters and search keep, for the top of a PDF: "Branch: CBE, CHN · Search: ravi".
+  const applied = () =>
+    [...Object.entries(filters).map(([i, keep]) => `${label(cols[+i].h, +i)}: ${[...keep].join(", ")}`), ...(q.trim() ? [`Search: ${q.trim()}`] : [])].join(" · ");
+  // PDF built in the browser and downloaded: title, filters, the table, and a footer with print time and page numbers.
+  // shortcut: PDFs are not audited like the server exports; build them on the server if they must be.
+  const pdf = async (out: T[], note: string) => {
+    const [{ jsPDF }, { autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const useful = shown.filter((c) => text(c.h));
+    doc.setFontSize(13).text(fileName(), 10, 13);
+    doc.setFontSize(8).setTextColor(90).text(`${out.length} rows${note ? ` · ${note}` : ""}`, 10, 18, { maxWidth: 277 });
+    autoTable(doc, {
+      startY: 22,
+      margin: { left: 10, right: 10, bottom: 14 },
+      head: [useful.map((c) => label(c.h, c.i))],
+      body: out.map((r) => useful.map((c) => plain(c.c(r)) ?? "")),
+      styles: { fontSize: 7, cellPadding: 1.2, lineColor: 200, lineWidth: 0.1, textColor: 20 },
+      headStyles: { fillColor: 235, textColor: 20, fontStyle: "bold" },
+      columnStyles: Object.fromEntries(useful.map((c, j) => [j, { halign: c.right ? "right" : "left" }])),
+    });
+    const when = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+    const total = doc.getNumberOfPages();
+    for (let i = 1; i <= total; i++) {
+      doc.setPage(i).setFontSize(7).setTextColor(110);
+      doc.text(when, 10, 203);
+      doc.text(`Page ${i} of ${total}`, 287, 203, { align: "right" });
+    }
+    doc.save(`${fileName()}.pdf`);
+  };
   const [first, second, ...rest] = shown;
-  const printView =
-    printing &&
-    createPortal(
-      <div className="print-only">
-        <h1>{document.querySelector("h1")?.textContent || name}</h1>
-        <p>{printing.length} rows · printed {new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
-        <table>
-          <thead><tr>{shown.filter((c) => text(c.h)).map((c) => <th key={c.i} style={{ textAlign: c.right ? "right" : undefined }}>{c.h}</th>)}</tr></thead>
-          <tbody>
-            {printing.map((r, i) => (
-              <tr key={i}>{shown.filter((c) => text(c.h)).map((c) => <td key={c.i} style={{ textAlign: c.right ? "right" : undefined }}>{c.c(r)}</td>)}</tr>
-            ))}
-          </tbody>
-        </table>
-      </div>,
-      document.body,
-    );
-
   return (
     <div>
-      {printView}
       <Modal open={!!ask} title={ask === "pdf" ? "Export PDF" : "Export CSV"} onClose={() => setAsk(null)}
         footer={<>
           <Button onClick={() => setAsk(null)}>Cancel</Button>

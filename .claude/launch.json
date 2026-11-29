@@ -4,7 +4,7 @@
     {
       "name": "api-explorer",
       "runtimeExecutable": "powershell",
-      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location backend; $env:API_EXPLORER='1'; cargo run -p api --bin api"],
+      "runtimeArgs": ["-NoProfile", "-Command", "Set-Location backend; $env:API_EXPLORER='1'; $env:OUTBOX_POLL_SECS='2'; cargo run -p api --bin api"],
       "port": 8080
     },
     {

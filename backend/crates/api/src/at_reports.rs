@@ -118,11 +118,13 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
     Ok(match code {
         // r1 daily attendance.
         "r1" => Report {
-            columns: cols(&["work_date", "employee_code", "full_name", "branch", "shift", "status", "first_in", "last_out", "net_minutes", "late_minutes", "early_minutes", "flags"]),
+            columns: cols(&["work_date", "employee_code", "full_name", "branch", "shift", "shift_start", "shift_end", "status", "first_in", "last_out", "net_minutes", "late_minutes", "early_minutes", "flags"]),
             rows: scoped(
                 ctx,
                 &p,
-                &format!("jsonb_build_object('work_date', d.work_date, {EMP}, 'branch', {BRANCH}, 'shift', d.detail->'shift'->>'code', 'status', d.status,
+                // employee_id is not a column: the web report uses it to open the day's attendance log.
+                &format!("jsonb_build_object('work_date', d.work_date, 'employee_id', e.id, {EMP}, 'branch', {BRANCH}, 'shift', d.detail->'shift'->>'code',
+                    'shift_start', d.detail->'shift'->>'start', 'shift_end', d.detail->'shift'->>'end', 'status', d.status,
                     'first_in', {fi}, 'last_out', {lo}, 'net_minutes', d.net_minutes, 'late_minutes', d.late_minutes,
                     'early_minutes', d.early_minutes, 'flags', array_to_string(d.flags, ', '))", fi = local("d.first_in"), lo = local("d.last_out")),
                 days_join(&p),

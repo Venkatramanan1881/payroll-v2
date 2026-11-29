@@ -337,6 +337,11 @@ const MAX_ATTEMPTS: i32 = 10;
 /// shortcut: sends happen while the batch's rows are locked, one by one; fine for 100 per minute, move to per-event tasks if mail volume grows.
 pub async fn outbox_dispatch(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     check_caller(&s, &headers)?;
+    dispatch_once(&s).await.map(Json)
+}
+
+/// One outbox run without the caller check; also used by the dev poller in main.rs.
+pub async fn dispatch_once(s: &AppState) -> ApiResult<Value> {
     let mut tx = s.pool.begin().await?;
     sqlx::query("SET LOCAL ROLE app_outbox").execute(&mut *tx).await?;
     // SKIP LOCKED: two dispatchers running at once never take the same event.
@@ -370,7 +375,7 @@ pub async fn outbox_dispatch(State(s): State<AppState>, headers: HeaderMap) -> A
         }
     }
     tx.commit().await?;
-    Ok(Json(json!({ "dispatched": done, "failed": failed })))
+    Ok(json!({ "dispatched": done, "failed": failed }))
 }
 
 async fn deliver(s: &AppState, org: Uuid, kind: &str, payload: Value) -> Result<(), String> {

@@ -43,6 +43,21 @@ async fn main() -> anyhow::Result<()> {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     tracing::info!("listening on {port}");
+    // Dev only: no scheduler runs locally, so poll the outbox here (recalculations after punches and corrections).
+    // Never set this on a deployed server; the scheduler calls /internal/outbox/dispatch there.
+    if let Some(secs) = std::env::var("OUTBOX_POLL_SECS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0) {
+        tracing::warn!("OUTBOX_POLL_SECS={secs}: dispatching the outbox in-process");
+        let s = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(secs));
+            loop {
+                tick.tick().await;
+                if let Err(e) = api::jobs::dispatch_once(&s).await {
+                    tracing::warn!(error = ?e, "outbox poll failed");
+                }
+            }
+        });
+    }
     let mut app = api::router(state);
     // Dev only: a page to call every route by hand at /dev/api. Never set this on a deployed server.
     if std::env::var("API_EXPLORER").is_ok_and(|v| v == "1") {

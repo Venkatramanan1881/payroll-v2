@@ -1,11 +1,10 @@
 "use client";
-import { ReactNode, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Button, Card, Code, ErrorBox, Field, fmtDate, Icon, PageHead, Pill, Select, Table, Tabs, TabTools } from "@/components/ui";
+import { ReactNode, useState } from "react";
+import { Button, Card, Code, ErrorBox, Field, fmtDate, PageHead, Pill, Table, Tabs, TabTools } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { today, useApi, useCan } from "@/lib/hooks";
-import { useBranches, useList, usePayrollGroups } from "@/lib/lookups";
-import { addDays, EmployeePicker } from "../_shared";
+import { addDays } from "../_shared";
+import { AttendanceLog } from "../days/AttendanceLog";
 
 type Code = "r1" | "r2" | "r3" | "r4" | "r5" | "branch_days" | "r13" | "r23" | "r26";
 const REPORTS: { value: Code; label: string; about: string }[] = [
@@ -53,33 +52,19 @@ const COUNTS: [string, string[]][] = [["Present", ["P"]], ["Half", ["HD"]], ["Ab
 
 export default function Reports() {
   const can = useCan();
-  const branches = useBranches();
   const [code, setCode] = useState<Code>("r1");
   const [from, setFrom] = useState(addDays(today(), -6));
   const [to, setTo] = useState(today());
-  const departments = useList("departments");
-  const groups = usePayrollGroups();
-  const [branch, setBranch] = useState("");
-  const [dept, setDept] = useState("");
-  const [group, setGroup] = useState("");
-  const [emp, setEmp] = useState("");
-  const query = { from, to, branch_id: branch, department_id: dept, payroll_group_id: group, employee_id: emp };
+  // Branch, department and employee are column filters on the table; the server only needs the period.
+  const query = { from, to };
   const rep = useApi<{ columns: string[]; rows: Record<string, unknown>[] }>(`/attendance/reports/${code.replace("_", "-")}`, query);
   const [exporting, setExporting] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const down = (e: MouseEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
-    document.addEventListener("mousedown", down);
-    return () => document.removeEventListener("mousedown", down);
-  }, [menu]);
+  const [log, setLog] = useState<Record<string, unknown> | null>(null);
   const [exportError, setExportError] = useState<ApiError | null>(null);
   const about = REPORTS.find((r) => r.value === code)!;
 
   // P3: small exports come back ready; larger ones are built in the background, so wait for them.
   const exportFile = async (format: "xlsx" | "csv") => {
-    setMenu(false);
     setExporting(true);
     setExportError(null);
     try {
@@ -112,24 +97,17 @@ export default function Reports() {
             c: (r: Record<string, unknown>) => <span className={`mark ${MARK[String(r[d])] ?? ""}`}>{(r[d] as string) ?? "·"}</span>,
           })),
         ]
-      : columns.map((c) => ({ h: label(c), c: (r: Record<string, unknown>) => show(c, r[c]), right: /_(minutes|marks|days|hours|offs)$|^(holidays|adjustments)$/.test(c) }));
+      : columns.map((c) => ({
+          h: label(c),
+          // Daily attendance: the worked time opens that day's attendance log.
+          c: (r: Record<string, unknown>) => (code === "r1" && c === "net_minutes" && r.employee_id ? <button className="btn link" style={{ textDecoration: "underline" }} title="Open attendance log" onClick={() => setLog(r)}>{show(c, r[c])}</button> : show(c, r[c])),
+          right: /_(minutes|marks|days|hours|offs)$|^(holidays|adjustments)$/.test(c) }));
 
   return (
     <>
       <PageHead title="Attendance reports">
-        {can("report.export") && (
-          <div className="menu-wrap" ref={menuRef}>
-            <Button icon="download" disabled={exporting || !rep.data} onClick={() => setMenu(!menu)} aria-expanded={menu}>{exporting ? "Preparing…" : "Export"}</Button>
-            {menu && (
-              <div className="card menu" style={{ width: 200 }}>
-                <button className="menu-item" onClick={() => exportFile("xlsx")}><Icon name="table_view" /> Excel (.xlsx)</button>
-                <button className="menu-item" onClick={() => exportFile("csv")}><Icon name="csv" /> CSV (.csv)</button>
-                {/* shortcut: PDF is the browser's print → Save as PDF, not audited like the file exports; build it on the server if PDFs must be audited. */}
-                <button className="menu-item" onClick={() => { setMenu(false); window.print(); }}><Icon name="picture_as_pdf" /> PDF (print)</button>
-              </div>
-            )}
-          </div>
-        )}
+        {/* CSV and PDF come from the table (filtered or all rows); Excel is the server export of the whole period. */}
+        {can("report.export") && <Button icon="table_view" disabled={exporting || !rep.data} onClick={() => exportFile("xlsx")}>{exporting ? "Preparing…" : "Excel"}</Button>}
       </PageHead>
       <div className="stack">
         <Tabs value={code} onChange={setCode} tabs={REPORTS} />
@@ -137,38 +115,20 @@ export default function Reports() {
         <TabTools>
           <Field label="From"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
           <Field label="To (≤ 62 days)"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-          <Field label="Branch"><Select value={branch} onChange={setBranch} options={branches.options} placeholder="All in scope" /></Field>
-          {code !== "r26" && (
-            <>
-              <Field label="Department"><Select value={dept} onChange={setDept} options={departments.options} placeholder="All" /></Field>
-              <Field label="Payroll group"><Select value={group} onChange={setGroup} options={groups.options} placeholder="All" /></Field>
-              <EmployeePicker value={emp} onChange={setEmp} placeholder="All" />
-            </>
-          )}
         </TabTools>
         <ErrorBox error={rep.error || exportError} />
         <Card pad={false}>
-          <Table rows={rep.error ? [] : rep.data?.rows} empty="Nothing in this range." cols={cols} exports={false} />
+          <Table key={code} rows={rep.error ? [] : rep.data?.rows} empty="Nothing in this range." cols={cols} name={`${about.label} ${from} to ${to}`} exports={can("report.export")} />
         </Card>
-        {rep.data && <span className="muted small">{rep.data.rows.length} rows</span>}
       </div>
-      {/* Print view: every row (the screen table shows one page), plain, without the app around it. */}
-      {rep.data &&
-        createPortal(
-          <div className="print-only">
-            <h1>{about.label}</h1>
-            <p>{fmtDate(from)} – {fmtDate(to)} · {rep.data.rows.length} rows · printed {new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
-            <table>
-              <thead><tr>{cols.map((c) => <th key={c.h} style={{ textAlign: "right" in c && c.right ? "right" : undefined }}>{c.h}</th>)}</tr></thead>
-              <tbody>
-                {rep.data.rows.map((r, i) => (
-                  <tr key={i}>{cols.map((c) => <td key={c.h} style={{ textAlign: "right" in c && c.right ? "right" : undefined }}>{c.c(r)}</td>)}</tr>
-                ))}
-              </tbody>
-            </table>
-          </div>,
-          document.body,
-        )}
+      {log && (
+        <AttendanceLog
+          employee={{ id: String(log.employee_id), employee_code: String(log.employee_code), full_name: String(log.full_name) }}
+          date={String(log.work_date)}
+          onClose={() => setLog(null)}
+          onChanged={rep.reload}
+        />
+      )}
     </>
   );
 }

@@ -1,35 +1,12 @@
 "use client";
 import Link from "next/link";
-import { Card, ErrorBox, Icon, PageHead, Skeleton } from "@/components/ui";
+import { Bars, ErrorBox, Icon, PageHead, Skeleton } from "@/components/ui";
 import { useApi, useCan } from "@/lib/hooks";
 
 type Named = { id: string | null; name: string | null; count: number };
 type Summary = { as_of: string; total: number; by_status: Record<string, number>; by_department: Named[]; by_branch: Named[] };
 
 const bars = (xs: Named[], none: string) => xs.map((x) => ({ label: x.name ?? none, value: x.count }));
-
-function Bars({ title, items }: { title: string; items: { label: string; value: number }[] }) {
-  const max = Math.max(1, ...items.map((i) => i.value));
-  return (
-    <Card title={title}>
-      {items.length ? (
-        <div className="bars">
-          {items.map((i) => (
-            <div key={i.label}>
-              <div className="spread small">
-                <span className="muted">{i.label}</span>
-                <b>{i.value}</b>
-              </div>
-              <div className="bar"><span style={{ width: `${Math.max(4, (i.value / max) * 100)}%` }} /></div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="muted small">No employees yet.</p>
-      )}
-    </Card>
-  );
-}
 
 export default function EmployeeDashboard() {
   const can = useCan();

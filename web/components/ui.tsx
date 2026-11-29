@@ -975,3 +975,27 @@ export function ReasonDialog({
 export const fmtDate = (d?: string | null) => (d ? new Date(d.length === 10 ? d + "T00:00:00" : d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—");
 export const fmtTime = (d?: string | null) => (d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 export const mins = (m?: number | null) => (m == null ? "—" : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`);
+
+/** Horizontal bars, one per label, scaled to the largest value. */
+export function Bars({ title, items, empty = "No employees yet." }: { title: string; items: { label: string; value: number }[]; empty?: string }) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <Card title={title}>
+      {items.length ? (
+        <div className="bars">
+          {items.map((i) => (
+            <div key={i.label}>
+              <div className="spread small">
+                <span className="muted">{i.label}</span>
+                <b>{i.value}</b>
+              </div>
+              <div className="bar"><span style={{ width: `${Math.max(4, (i.value / max) * 100)}%` }} /></div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted small">{empty}</p>
+      )}
+    </Card>
+  );
+}

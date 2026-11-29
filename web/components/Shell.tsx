@@ -65,7 +65,12 @@ export function AccountMenu({ name, sub }: { name: string; sub: string }) {
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  useEffect(() => setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark"), []);
+  useEffect(() => {
+    const read = () => setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+    read();
+    window.addEventListener("themechange", read);
+    return () => window.removeEventListener("themechange", read);
+  }, []);
   const flip = () => {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
@@ -100,7 +105,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <Link href="/" className="logo" aria-label="PayLedger overview">PL</Link>
         <div className="rail-sep" />
         <div className="rail-group">
-          {visible.map((s) => {
+          {visible.filter((s) => s.key !== "settings").map((s) => {
             const on = here?.section.key === s.key;
             return (
               // A section opens on its first page; its other pages are in the top bar.
@@ -112,6 +117,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
           })}
         </div>
         <div className="rail-group bottom">
+          {visible.filter((s) => s.key === "settings").map((s) => {
+            const on = here?.section.key === s.key;
+            return (
+              <Link key={s.key} href={s.pages[0].href} className={`rail-btn${on ? " on" : ""}`} aria-label={s.label} aria-current={on ? "page" : undefined}>
+                <Icon name={s.icon} fill={on} />
+                <span className="tip">{s.label}</span>
+              </Link>
+            );
+          })}
           <button className="rail-btn" aria-label="Sign out" onClick={() => signOut(router)}>
             <Icon name="logout" />
             <span className="tip">Sign out</span>

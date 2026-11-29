@@ -4,11 +4,11 @@ import "./globals.css";
 
 export const metadata: Metadata = { title: "PayLedger", description: "Payroll, attendance and workforce administration" };
 
-// The colour palette for the whole app: "mono" (black & white) or any palette defined in theme.css.
+// The default colour palette: "mono" (black & white) or any palette in theme.css. Users pick their own in Settings → Appearance.
 const PALETTE = "mono";
 
-// Sets the saved light/dark choice before paint so the page never flashes the wrong one.
-const themeInit = `try{var v=localStorage.getItem("theme");if(v)document.documentElement.dataset.theme=v}catch(e){}`;
+// Sets the saved light/dark and colour choices before paint so the page never flashes the wrong one.
+const themeInit = `try{var s=localStorage,h=document.documentElement,v=s.getItem("theme"),p=s.getItem("palette");if(v)h.dataset.theme=v;if(p)h.dataset.palette=p}catch(e){}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

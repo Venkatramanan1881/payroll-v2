@@ -88,6 +88,8 @@ export const NAV: NavSection[] = [
       { href: "/audit", label: "Audit log", icon: "history", perm: ["audit.view"] },
     ],
   },
+  // Shown at the bottom of the rail (components/Shell.tsx). Personal settings: no permission needed.
+  { key: "settings", label: "Settings", icon: "settings", pages: [{ href: "/settings", label: "Appearance", icon: "palette" }] },
 ];
 
 /** The section and page a path belongs to (longest matching href wins). */

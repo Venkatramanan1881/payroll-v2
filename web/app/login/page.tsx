@@ -5,13 +5,11 @@ import { ThemeToggle } from "@/components/Shell";
 import { Button, ErrorBox, Field, Icon, Tabs } from "@/components/ui";
 import { api, tokens } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
-import FluidOrb from "@/components/FluidOrb";
 
-type Who = "admin" | "employee" | "vendor";
+type Who = "admin" | "employee";
 const SUB: Record<Who, string> = {
   admin: "Sign in to manage employees, attendance and settings.",
   employee: "Sign in with your organisation code, employee code and PIN.",
-  vendor: "Sign in to the vendor console.",
 };
 const POINTS = [
   { i: "group", t: "Employee master", d: "One record per person: job history, status changes and portal access." },
@@ -19,7 +17,8 @@ const POINTS = [
   { i: "admin_panel_settings", t: "Roles and settings", d: "Control who sees what, and how your organisation's rules apply." },
 ];
 
-// Sign-in for all three kinds of account: admin (A5, A6), employee (A1–A3) and vendor (§9).
+// Sign-in for admins (A5, A6) and employees (A1–A3).
+// shortcut: the vendor tab is removed; the vendor console (/vendor) has no sign-in screen until one is added back.
 export default function Login() {
   const [who, setWho] = useState<Who>("admin");
   return (
@@ -42,7 +41,6 @@ export default function Login() {
           </ul>
         </div>
         <footer>© {new Date().getFullYear()} PayLedger</footer>
-        <FluidOrb className="auth-orb" size={440} color="#4f6bff" />
       </section>
 
       <section className="auth-form">
@@ -58,10 +56,9 @@ export default function Login() {
             tabs={[
               { value: "admin", label: "Admin" },
               { value: "employee", label: "Employee" },
-              { value: "vendor", label: "Vendor" },
             ]}
           />
-          {who === "employee" ? <EmployeeSignIn key="e" /> : <StaffSignIn key={who} who={who} />}
+          {who === "employee" ? <EmployeeSignIn key="e" /> : <StaffSignIn key="a" />}
           <p className="auth-help">Trouble signing in? Ask your HR or system administrator.</p>
         </div>
       </section>
@@ -86,17 +83,17 @@ function IconInput({ icon, secret, ...p }: { icon: string; secret?: boolean } & 
 }
 
 /** Email + password; then the authenticator code, unless the server signs in straight away (MFA_DISABLED). */
-function StaffSignIn({ who }: { who: "admin" | "vendor" }) {
+function StaffSignIn() {
   const router = useRouter();
   const act = useAction();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfa, setMfa] = useState<{ mfa_token: string; mfa_setup_required?: boolean } | null>(null);
   const [code, setCode] = useState("");
-  const base = who === "admin" ? "/auth/admin" : "/vendor/auth";
+  const base = "/auth/admin";
   const done = (t: { access_token: string; refresh_token: string }) => {
     tokens.set(t);
-    router.replace(who === "admin" ? "/" : "/vendor");
+    router.replace("/");
   };
 
   const step1 = (e: React.FormEvent) => {

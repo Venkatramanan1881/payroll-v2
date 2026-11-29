@@ -199,3 +199,54 @@
   --brand-panel: #141312;
   color-scheme: light;
 }
+
+/* ---------- accent palettes: mono's greys plus one colour ----------
+ * Each sets --c (the colour) only; the shared blocks below derive every accent token from it.
+ * To add one: add a line here, add its name to both :is() lists, and to PALETTES in lib/theme.ts.
+ * Pick a colour dark enough for white text on it (buttons use --c as the background). */
+[data-palette="blue"] { --c: #2563eb; }
+[data-palette="indigo"] { --c: #4f46e5; }
+[data-palette="teal"] { --c: #0d9488; }
+[data-palette="green"] { --c: #059669; }
+[data-palette="orange"] { --c: #ea580c; }
+[data-palette="rose"] { --c: #e11d48; }
+
+:root:is([data-palette="blue"], [data-palette="indigo"], [data-palette="teal"], [data-palette="green"], [data-palette="orange"], [data-palette="rose"]) {
+  --page: color-mix(in srgb, var(--c) 4%, #050505);
+  --rail: color-mix(in srgb, var(--c) 6%, #050505);
+  --card: color-mix(in srgb, var(--c) 5%, #0c0c0c);
+  --accent: color-mix(in srgb, var(--c) 80%, white);
+  --accent-text: color-mix(in srgb, var(--c) 60%, white);
+  --tint: color-mix(in srgb, var(--c) 18%, transparent);
+  --tint-strong: color-mix(in srgb, var(--c) 28%, transparent);
+  --ring: color-mix(in srgb, var(--c) 50%, transparent);
+  --main-bg: var(--c);
+  --main-fg: #ffffff;
+  --main-glow: 0 0 0 1px color-mix(in srgb, var(--c) 70%, white), 0 4px 16px color-mix(in srgb, var(--c) 35%, transparent);
+  --rail-on-bg: var(--c);
+  --rail-on-fg: #ffffff;
+  --logo-bg: var(--c);
+  --logo-fg: #ffffff;
+  --badge-bg: var(--c);
+  --badge-fg: #ffffff;
+  --tab-on-bg: var(--c);
+  --tab-on-fg: #ffffff;
+  --spin: var(--accent);
+  --good: color-mix(in srgb, var(--c) 60%, white);
+  --good-bg: color-mix(in srgb, var(--c) 18%, transparent);
+  --brand-panel: color-mix(in srgb, var(--c) 30%, #050505);
+}
+:root:is([data-palette="blue"], [data-palette="indigo"], [data-palette="teal"], [data-palette="green"], [data-palette="orange"], [data-palette="rose"])[data-theme="light"] {
+  --page: color-mix(in srgb, var(--c) 3%, #ffffff);
+  --rail: #ffffff;
+  --card: #ffffff;
+  --accent: var(--c);
+  --accent-text: color-mix(in srgb, var(--c) 85%, black);
+  --tint: color-mix(in srgb, var(--c) 10%, transparent);
+  --tint-strong: color-mix(in srgb, var(--c) 18%, transparent);
+  --ring: color-mix(in srgb, var(--c) 40%, transparent);
+  --main-glow: 0 1px 2px rgba(0, 0, 0, 0.15), 0 4px 12px color-mix(in srgb, var(--c) 25%, transparent);
+  --good: color-mix(in srgb, var(--c) 85%, black);
+  --good-bg: color-mix(in srgb, var(--c) 10%, transparent);
+  --brand-panel: var(--c);
+}

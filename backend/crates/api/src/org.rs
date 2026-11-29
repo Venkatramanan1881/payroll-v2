@@ -20,7 +20,7 @@ use sqlx::{QueryBuilder, Row};
 use uuid::Uuid;
 
 /// One row of `t` as the API shows it.
-const ITEM: &str = "((to_jsonb(t) - 'org_id' - 'created_by' - 'created_at' - 'updated_at' - 'row_version') || jsonb_build_object('version', t.row_version))";
+pub(crate) const ITEM: &str = "((to_jsonb(t) - 'org_id' - 'created_by' - 'created_at' - 'updated_at' - 'row_version') || jsonb_build_object('version', t.row_version))";
 
 /// A table managed by the shared list routes.
 pub(crate) struct Kind {
@@ -65,7 +65,7 @@ fn reason_of(r: Option<String>) -> Option<String> {
     r.map(|r| r.trim().to_string()).filter(|r| !r.is_empty())
 }
 
-async fn item(tx: &mut Tx, table: &str, id: Uuid) -> ApiResult<Value> {
+pub(crate) async fn item(tx: &mut Tx, table: &str, id: Uuid) -> ApiResult<Value> {
     sqlx::query_scalar::<_, Value>(&format!("SELECT {ITEM} FROM app.{table} t WHERE t.id = $1"))
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -205,7 +205,7 @@ async fn create(mut ctx: Ctx, k: &Kind, headers: HeaderMap, raw: Value, route: &
     Ok(employee_response(StatusCode::CREATED, doc))
 }
 
-async fn patch(mut ctx: Ctx, k: &Kind, id: Uuid, headers: HeaderMap, raw: Value) -> ApiResult<Response> {
+pub(crate) async fn patch(mut ctx: Ctx, k: &Kind, id: Uuid, headers: HeaderMap, raw: Value) -> ApiResult<Response> {
     ctx.scope(k.manage)?;
     let expected = if_match(&headers)?;
     let f = fields(k, raw, false)?;

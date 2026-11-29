@@ -8,7 +8,7 @@ use crate::error::{parse, ApiResult, Body};
 use crate::imports::{xlsx, xlsx_response};
 use crate::AppState;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::NaiveDate;
@@ -206,18 +206,30 @@ struct NewExport {
     report_code: String,
     #[serde(default)]
     parameters: Map<String, Value>,
+    /// `xlsx` (default) or `csv`.
+    #[serde(default)]
+    format: Option<String>,
 }
 
 const REPORTS: [&str; 3] = ["r10", "r11", "employees"];
 
 // shortcut: export files sit on local disk under FILE_DIR like imports, until Cloud Storage is set up.
-async fn write_file(state: &AppState, org: Uuid, id: Uuid, rows: &[Vec<String>]) -> ApiResult<String> {
-    let bytes = xlsx(rows).map_err(|_| AppError::internal())?;
-    let file_ref = format!("{org}/exports/{}/{id}.xlsx", chrono::Utc::now().format("%Y-%m"));
+async fn write_file(state: &AppState, org: Uuid, id: Uuid, rows: &[Vec<String>], csv: bool) -> ApiResult<String> {
+    let bytes = if csv { csv_bytes(rows)? } else { xlsx(rows).map_err(|_| AppError::internal())? };
+    let file_ref = format!("{org}/exports/{}/{id}.{}", chrono::Utc::now().format("%Y-%m"), if csv { "csv" } else { "xlsx" });
     let path = state.files_dir.join(&file_ref);
     tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(|_| AppError::internal())?;
     tokio::fs::write(&path, bytes).await.map_err(|_| AppError::internal())?;
     Ok(file_ref)
+}
+
+/// UTF-8 with a BOM so Excel reads names in other scripts correctly.
+fn csv_bytes(rows: &[Vec<String>]) -> ApiResult<Vec<u8>> {
+    let mut w = csv::Writer::from_writer(vec![0xEF, 0xBB, 0xBF]);
+    for r in rows {
+        w.write_record(r).map_err(|_| AppError::internal())?;
+    }
+    Ok(w.into_inner().map_err(|_| AppError::internal())?)
 }
 
 async fn mark_ready(tx: &mut crate::employees::Tx, id: Uuid, file_ref: &str) -> ApiResult<()> {
@@ -254,26 +266,36 @@ pub async fn create_export(State(state): State<AppState>, mut ctx: Ctx, headers:
     let req: NewExport = parse(raw)?;
     // shortcut: payroll_input arrives with periods and lock (S9, on hold).
     if !REPORTS.contains(&req.report_code.as_str()) && !crate::at_reports::CODES.contains(&req.report_code.as_str()) {
-        return Err(AppError::validation(vec![FieldError::new("report_code", "invalid_value", "r10, r11, employees, r1–r5, r23 or r26")]).into());
+        return Err(AppError::validation(vec![FieldError::new("report_code", "invalid_value", "r10, r11, employees, r1–r5, branch_days, r13, r23 or r26")]).into());
     }
+    let csv = match req.format.as_deref() {
+        None | Some("xlsx") => false,
+        Some("csv") => true,
+        Some(_) => return Err(AppError::validation(vec![FieldError::new("format", "invalid_value", "xlsx or csv")]).into()),
+    };
     let pairs = pairs_of(&req.parameters)?;
     let rows = sheet(&mut ctx, &req.report_code, &pairs).await?;
+    // The background job reads the format back from the stored parameters.
+    let mut stored = req.parameters.clone();
+    if csv {
+        stored.insert("format".into(), json!("csv"));
+    }
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO app.export_jobs (id, org_id, requested_by, report_code, parameters) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
         .bind(ctx.org_id)
         .bind(ctx.user_id)
         .bind(&req.report_code)
-        .bind(Value::Object(req.parameters.clone()))
+        .bind(Value::Object(stored.clone()))
         .execute(&mut *ctx.tx)
         .await?;
     let data_rows = rows.len() - 1;
-    ctx.audit("report.export", "export", id, None, Some(json!({ "report_code": req.report_code, "parameters": req.parameters, "rows": data_rows })), None).await?;
+    ctx.audit("report.export", "export", id, None, Some(json!({ "report_code": req.report_code, "parameters": stored, "rows": data_rows })), None).await?;
     let background = data_rows > SYNC_ROWS;
     let status = if background {
         StatusCode::ACCEPTED
     } else {
-        let file_ref = write_file(&state, ctx.org_id, id, &rows).await?;
+        let file_ref = write_file(&state, ctx.org_id, id, &rows, csv).await?;
         mark_ready(&mut ctx.tx, id, &file_ref).await?;
         StatusCode::OK
     };
@@ -310,8 +332,14 @@ pub async fn export_file(State(state): State<AppState>, Path(token): Path<String
         .await?
         .ok_or_else(gone)?;
     tx.commit().await?;
-    let bytes = tokio::fs::read(state.files_dir.join(row.get::<String, _>("file_ref"))).await.map_err(|_| gone())?;
-    Ok(xlsx_response(bytes, &format!("{}.xlsx", row.get::<String, _>("report_code"))))
+    let file_ref: String = row.get("file_ref");
+    let bytes = tokio::fs::read(state.files_dir.join(&file_ref)).await.map_err(|_| gone())?;
+    let code: String = row.get("report_code");
+    if file_ref.ends_with(".csv") {
+        let head = [(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{code}.csv\""))];
+        return Ok((head, bytes).into_response());
+    }
+    Ok(xlsx_response(bytes, &format!("{code}.xlsx")))
 }
 
 /// J6: build a queued export as the person who asked, with their permissions now. Safe to run twice.
@@ -340,12 +368,13 @@ pub async fn process_export(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<
         Ok(c) => c,
         Err(_) => return fail("The requester can no longer use reports".into()).await,
     };
-    let params: Map<String, Value> = job.get::<Value, _>("parameters").as_object().cloned().unwrap_or_default();
+    let mut params: Map<String, Value> = job.get::<Value, _>("parameters").as_object().cloned().unwrap_or_default();
+    let csv = params.remove("format").is_some_and(|f| f == "csv");
     let rows = match async { ctx.scope("report.export")?; sheet(&mut ctx, &job.get::<String, _>("report_code"), &pairs_of(&params)?).await }.await {
         Ok(r) => r,
         Err(e) => return fail(format!("{}: {}", e.0.code, e.0.detail)).await,
     };
-    let file_ref = write_file(state, org, id, &rows).await?;
+    let file_ref = write_file(state, org, id, &rows, csv).await?;
     mark_ready(&mut ctx.tx, id, &file_ref).await?;
     ctx.commit().await?;
     Ok(json!({ "state": "ready", "rows": rows.len() - 1 }))

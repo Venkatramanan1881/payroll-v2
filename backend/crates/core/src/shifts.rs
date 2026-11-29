@@ -57,6 +57,21 @@ pub struct ShiftTimes {
     pub break_end: Option<NaiveTime>,
     pub half_day_point: HalfDayPoint,
     pub half_day_time: Option<NaiveTime>,
+    /// Named breaks (BK-09); the API sets these from `break_ids`, never from the body.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub breaks: Vec<NamedBreak>,
+}
+
+/// A break template attached to a shift version (BK-09). Its rule never changes once saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedBreak {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub paid: bool,
+    pub minutes: i32,
+    pub window_start: Option<NaiveTime>,
+    pub window_end: Option<NaiveTime>,
 }
 
 fn t(h: u32, m: u32) -> NaiveTime {
@@ -83,6 +98,7 @@ impl Default for ShiftTimes {
             break_end: None,
             half_day_point: HalfDayPoint::Middle,
             half_day_time: None,
+            breaks: Vec::new(),
         }
     }
 }
@@ -150,6 +166,9 @@ impl ShiftTimes {
             }
         } else if self.break_kind.is_some() || self.break_start.is_some() || self.break_end.is_some() {
             e.push(("break_kind", "invalid_value", "Only split shifts have a break here; other breaks are set in the policy set".into()));
+        }
+        if self.kind == ShiftKind::Split && !self.breaks.is_empty() {
+            e.push(("break_ids", "invalid_value", "A split shift's gap is its break; named breaks are for other shifts".into()));
         }
         if (self.half_day_point == HalfDayPoint::FixedTime) != self.half_day_time.is_some() {
             e.push(("half_day_time", "invalid_value", "Give a half-day time only with the fixed-time split point".into()));

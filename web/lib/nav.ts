@@ -34,7 +34,9 @@ export const NAV: NavSection[] = [
     label: "Shifts & roster",
     icon: "work_history",
     pages: [
+      { href: "/attendance/shift-dashboard", label: "Dashboard", icon: "dashboard", perm: ["attendance.roster.view"] },
       { href: "/attendance/shifts", label: "Shifts", icon: "schedule", perm: ["attendance.roster.view", "attendance.shift.manage"] },
+      { href: "/attendance/breaks", label: "Breaks", icon: "free_breakfast", perm: ["attendance.policy.manage", "attendance.day.view"] },
       { href: "/attendance/roster", label: "Roster", icon: "calendar_view_week", perm: ["attendance.roster.view"] },
       { href: "/attendance/holidays", label: "Holiday calendars", icon: "event", perm: ["attendance.roster.view", "attendance.calendar.manage"] },
       { href: "/attendance/optional-holidays", label: "Optional holiday picks", icon: "event_available", perm: ["attendance.optional_holiday.approve"] },
@@ -55,7 +57,6 @@ export const NAV: NavSection[] = [
       // shortcut: Waivers & outages hidden for now (page still at /attendance/waivers), add this line back when needed.
       // { href: "/attendance/waivers", label: "Waivers & outages", icon: "healing", perm: ["attendance.waiver.manage", "attendance.outage.regularise"] },
       { href: "/attendance/imports", label: "Punch & roster imports", icon: "upload_file", perm: ["attendance.punch.import", "attendance.roster.manage"] },
-      { href: "/attendance/reports", label: "Reports", icon: "summarize", perm: ["attendance.day.view"] },
     ],
   },
   {
@@ -76,6 +77,14 @@ export const NAV: NavSection[] = [
     pages: [
       { href: "/access/users", label: "Users", icon: "manage_accounts", perm: ["access.role.assign"] },
       { href: "/access/roles", label: "Roles & permissions", icon: "admin_panel_settings", perm: ["access.role.edit", "access.role.assign"] },
+    ],
+  },
+  {
+    key: "reports",
+    label: "Reports",
+    icon: "bar_chart",
+    pages: [
+      { href: "/attendance/reports", label: "Attendance reports", icon: "summarize", perm: ["attendance.day.view"] },
       { href: "/audit", label: "Audit log", icon: "history", perm: ["audit.view"] },
     ],
   },

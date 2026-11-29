@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { Button, Card, Code, ErrorBox, Field, fmtDate, Modal, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -13,8 +14,12 @@ type Shift = { id: string; code: string; name: string; branch_id: string | null;
 const DEFAULT_TIMES: Times = {
   kind: "fixed", start_time: "09:00", end_time: "18:00", is_night: false, night_date_rule: "start_date", required_minutes: 480,
   window_before_min: 180, window_after_min: 360, flex_earliest: "", flex_latest: "", core_start: "", core_end: "",
-  break_kind: "", break_start: "", break_end: "", half_day_point: "middle", half_day_time: "",
+  break_kind: "", break_start: "", break_end: "", half_day_point: "middle", half_day_time: "", break_ids: [],
 };
+type Brk = { id: string; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null };
+const brkText = (b: Brk) => `${b.minutes} min, ${b.paid ? "paid" : "unpaid"}${b.window_start ? `, ${hhmm(b.window_start)}–${hhmm(b.window_end)}` : ""}`;
+const breakCell = (v: Times | null | undefined) =>
+  v?.break_kind ? `Gap ${hhmm(v.break_start)}–${hhmm(v.break_end)}` : v?.breaks?.length ? v.breaks.map((b: Brk) => b.code).join(", ") : <span className="muted">From policy set</span>;
 const TIME_KEYS = ["start_time", "end_time", "flex_earliest", "flex_latest", "core_start", "core_end", "break_start", "break_end", "half_day_time"];
 const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: LABEL[x] ?? x.replace(/_/g, " ") }));
 const LABEL: Record<string, string> = {
@@ -33,11 +38,13 @@ const kindLabel = (k?: string) => (k ? LABEL[k] ?? k : "—");
 
 /** Form values → API body: times get seconds, blanks become null. */
 const timesBody = (t: Times) =>
-  Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? toTime(t[k]) : k === "break_kind" ? (t.kind === "split" && t[k]) || null : t[k]]));
-const fromVersion = (v: Times | null) => (v ? Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? hhmm(v[k]) : v[k] ?? ""])) : { ...DEFAULT_TIMES });
+  Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? toTime(t[k]) : k === "break_kind" ? (t.kind === "split" && t[k]) || null : k === "break_ids" ? (t.kind === "split" ? [] : t[k]) : t[k]]));
+const fromVersion = (v: Times | null) => (v ? Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? hhmm(v[k]) : k === "break_ids" ? (v.breaks ?? []).map((b: Brk) => b.id) : v[k] ?? ""])) : { ...DEFAULT_TIMES });
 
 function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error: any }) {
   const f = (k: string) => (v: any) => set({ ...t, [k]: v });
+  const brks = useApi<{ items: Brk[] }>("/attendance/break-templates", { state: "active" });
+  const ids: string[] = t.break_ids ?? [];
   const time = (k: string, label: string, hint?: string) => (
     <Field label={label} name={k} error={error} hint={hint}>
       <input type="time" value={t[k] ?? ""} onChange={(e) => f(k)(e.target.value)} />
@@ -90,7 +97,20 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
           {time("break_end", "Gap ends")}
         </>
       )}
-      <Field label="Half day splits at" name="half_day_point" error={error} hint="Working only one side of this counts as a half day.">
+      {t.kind !== "split" && (
+        <Field label="Breaks" name="break_ids" error={error} wide hint={<>None ticked = the policy set&apos;s break applies. Make templates on the <Link href="/attendance/breaks">Breaks</Link> tab.</>}>
+          <div className="stack" style={{ gap: 6 }}>
+            {(brks.data?.items ?? []).map((b) => (
+              <label key={b.id} className="check">
+                <input type="checkbox" checked={ids.includes(b.id)} onChange={(e) => f("break_ids")(e.target.checked ? [...ids, b.id] : ids.filter((x) => x !== b.id))} />
+                <span><Code>{b.code}</Code> {b.name} <span className="muted small">· {brkText(b)}</span></span>
+              </label>
+            ))}
+            {brks.data && !brks.data.items.length && <span className="muted small">No break templates yet.</span>}
+          </div>
+        </Field>
+      )}
+      <Field label="Half day splits at" name="half_day_point" error={error} hint="Where the first half ends and the second begins, for half-day leave: late and early are checked against it.">
         <Select value={t.half_day_point} onChange={f("half_day_point")} options={opts(["middle", "fixed_time", t.kind === "split" ? "break_start" : ""].filter(Boolean))} />
       </Field>
       {t.half_day_point === "fixed_time" && time("half_day_time", "Half day at")}
@@ -129,7 +149,9 @@ export default function Shifts() {
             { h: "Name", c: (s) => s.name },
             { h: "Branch", c: (s) => bname(s.branch_id) },
             { h: "Kind", c: (s) => kindLabel(s.current?.kind) },
-            { h: "Times", c: (s) => (s.current ? `${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}${s.current.is_night ? " (night)" : ""}` : "—") },
+            { h: "Times", c: (s) => (s.current ? `${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}${s.current.is_night ? " (+1d)" : ""}` : "—") },
+            { h: "Hours", c: (s) => (s.current ? `${s.current.required_minutes / 60} h` : "—") },
+            { h: "Break", c: (s) => breakCell(s.current) },
             { h: "State", c: (s) => <Pill value={s.state} /> },
           ]}
         />
@@ -240,7 +262,7 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
             { h: "Kind", c: (v) => kindLabel(v.kind) },
             { h: "Times", c: (v) => `${hhmm(v.start_time)}–${hhmm(v.end_time)}` },
             { h: "Required", c: (v) => `${v.required_minutes} min` },
-            { h: "Break", c: (v) => (v.break_kind ? `${v.break_kind} ${hhmm(v.break_start)}–${hhmm(v.break_end)}` : "—") },
+            { h: "Break", c: (v) => breakCell(v) },
             { h: "State", c: (v) => <Pill value={v.state} /> },
             { h: "", c: (v) => manage && v.state === "scheduled" && <Button kind="link" onClick={() => setAsk({ discard: v.id })}>Discard</Button>, right: true },
           ]}

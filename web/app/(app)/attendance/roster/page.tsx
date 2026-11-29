@@ -4,7 +4,7 @@ import { Button, Card, ErrorBox, Field, Loading, Modal, PageHead, Select, TabToo
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches, useList, useShifts } from "@/lib/lookups";
-import { addDays, Outcome } from "../_shared";
+import { addDays, hhmm, Outcome } from "../_shared";
 
 type Entry = { shift_id?: string | null; code?: string | null; is_weekly_off?: boolean; source?: string; holiday?: { name: string; kind: string } };
 type Row = { employee: { id: string; employee_code: string; full_name: string }; entries: Record<string, Entry> };
@@ -38,6 +38,7 @@ export default function Roster() {
     view.reload();
   };
   const days = dates(from, to);
+  const times = Object.fromEntries(((shifts.data?.items ?? []) as any[]).map((s) => [s.id, s.current ? `${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}` : ""]));
 
   return (
     <>
@@ -84,16 +85,23 @@ export default function Roster() {
                     </td>
                     {days.map((d) => {
                       const e = r.entries[d];
-                      const text = e?.is_weekly_off ? "WO" : e?.code ?? (e?.holiday ? "H" : "·");
+                      const t = e?.shift_id ? times[e.shift_id] : undefined;
+                      const kind = e?.is_weekly_off ? "off" : e?.holiday ? "hol" : e?.source === "default" ? "def" : e?.code ? "" : "none";
                       return (
                         <td
                           key={d}
                           title={[e?.source, e?.holiday && `${e.holiday.name} (${e.holiday.kind})`].filter(Boolean).join(" · ")}
                           onClick={manage ? () => setCell({ row: r, date: d }) : undefined}
-                          className={manage ? "click" : undefined}
-                          style={{ textAlign: "center", cursor: manage ? "pointer" : undefined, color: e?.source === "default" ? "var(--muted)" : undefined, background: e?.holiday ? "var(--tint)" : undefined }}
+                          style={{ padding: 4, cursor: manage ? "pointer" : undefined }}
                         >
-                          {text}
+                          <div className={`rcell ${kind}`}>
+                            {e?.is_weekly_off ? "Week off" : e?.holiday && !e.code ? <span className="ell">{e.holiday.name}</span> : e?.code ? (
+                              <>
+                                <b>{e.code}</b>
+                                {t && <small>{t}</small>}
+                              </>
+                            ) : "—"}
+                          </div>
                         </td>
                       );
                     })}
@@ -108,7 +116,7 @@ export default function Roster() {
       <div className="row" style={{ marginTop: 12 }}>
         {cursor && <Button onClick={() => setCursor(undefined)}>First page</Button>}
         {view.data?.next_cursor && <Button onClick={() => setCursor(view.data!.next_cursor!)}>Next 100 employees</Button>}
-        <span className="muted small">Grey = default shift · WO = weekly off · H = holiday</span>
+        <span className="muted small">Dashed = default shift (not rostered) · tinted = holiday</span>
       </div>
       {cell && <CellDialog cell={cell} shifts={shifts.options} onClose={() => setCell(null)} onDone={done} />}
       {dialog === "copy" && <CopyDialog branches={branches.options} departments={departments.options} onClose={() => setDialog(null)} onDone={done} />}

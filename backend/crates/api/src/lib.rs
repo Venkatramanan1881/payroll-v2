@@ -4,6 +4,7 @@ pub mod access;
 pub mod at_imports;
 pub mod at_reports;
 pub mod auth;
+pub mod breaks;
 pub mod ctx;
 pub mod days;
 pub mod employee_details;
@@ -173,6 +174,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attendance/holiday-calendars/{id}/holidays/{hid}/remove", post(holidays::holiday_remove))
         .route("/v1/attendance/branches/{id}/holiday-calendars/{year}", put(holidays::branch_link))
         .route("/v1/attendance/me/optional-holidays", get(holidays::my_optional))
+        .route("/v1/attendance/break-templates", get(breaks::list).post(breaks::create))
+        .route("/v1/attendance/break-templates/{id}", patch(breaks::patch))
+        .route("/v1/attendance/break-templates/{id}/deactivate", post(breaks::deactivate))
+        .route("/v1/attendance/break-templates/{id}/activate", post(breaks::activate))
         .route("/v1/attendance/shift-requests", get(shift_requests::list).post(shift_requests::create))
         .route("/v1/attendance/me/shift-options", get(shift_requests::my_options))
         .route("/v1/attendance/shift-requests/{id}/approve", post(shift_requests::approve))
@@ -239,6 +244,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attendance/reports/r3", get(at_reports::r3))
         .route("/v1/attendance/reports/r4", get(at_reports::r4))
         .route("/v1/attendance/reports/r5", get(at_reports::r5))
+        .route("/v1/attendance/reports/branch-days", get(at_reports::branch_days))
+        .route("/v1/attendance/reports/r13", get(at_reports::r13))
         .route("/v1/attendance/reports/r23", get(at_reports::r23))
         .route("/v1/attendance/reports/r26", get(at_reports::r26))
         .route("/v1/attendance/dashboard/attendance", get(at_reports::dashboard))

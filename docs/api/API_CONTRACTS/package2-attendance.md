@@ -96,6 +96,10 @@ A unit with no stored row is shown as `open`, `id: null`, `version: 0`. The firs
 | SH3 | `PATCH /shifts/{id}` | `attendance.shift.manage` | `{code?, name?}` | `code_in_use` | If-Match · audit |
 | SH4 | `GET/POST /shifts/{id}/versions`, `…/{vid}/submit\|approve\|reject\|discard` | `attendance.shift.manage` (approve: `attendance.policy.approve`) | §1.6 with SH2 time fields as `values` | as SH2; `date_locked` (refuse) | §1.6 · event `ScheduleChanged` on activation |
 | SH5 | `POST /shifts/{id}/deactivate` · `/activate` | `attendance.shift.manage` | `{reason}` | | If-Match · audit. Deactivated shifts can't be newly assigned; existing entries stay (AC-AT-01.7) |
+| BT1 | `GET /break-templates` | `attendance.roster.view` or `attendance.shift.manage` · org | `?state=` → `[{id, code, name, paid, minutes, window_start, window_end, state, version, shifts: [code]}]` | | BK-09 named breaks; `shifts` = shifts whose version in force today uses it (added in build, 28 November 2026) |
+| BT2 | `POST /break-templates` | `attendance.shift.manage` | `{code, name, paid?, minutes, window_start?, window_end?}` → 201 | `duplicate`, `required`, `invalid_value` (422) | **Idem** · audit. Paid, minutes and window never change once saved; SH2/SH4 take `break_ids: [id]` (not for split shifts) and versions return `breaks` |
+| BT3 | `PATCH /break-templates/{id}` | `attendance.shift.manage` | `{code?, name?}` | | If-Match · audit |
+| BT4 | `POST /break-templates/{id}/deactivate` · `/activate` | `attendance.shift.manage` | `{reason}` | | If-Match · audit. A deactivated template can't be attached to a new shift version |
 | R1 | `GET /roster` | `attendance.roster.view` · employee-view per row | `?from=&to=&branch_id=&department_id=&employee_id=` → `{days: [dates], rows: [{employee, entries: {"2026-11-24": {shift_id, code, is_weekly_off, source, holiday?}}}]}` | | Resolved view: roster entry, else default shift, else nothing; holidays and approved optional picks marked |
 | R2 | `PUT /roster` | `attendance.roster.manage` · employee-edit per row | `{entries: [{employee_id, work_date, shift_id \| null, is_weekly_off}], reason?}` (≤ 2,000) → `{applied, unchanged, failed: [{employee_id, work_date, code}]}` | per entry: `date_locked`, `shift_inactive`, `shift_not_allowed_at_branch`, `outside_employment` | **Idem** · audit · `ScheduleChanged`. Each entry supersedes the current one; valid entries apply, failed ones are listed (AC-AT-02.2) |
 | R3 | `DELETE /roster/entries` | `attendance.roster.manage` | `{employee_id, from, to, reason}` → `{removed}` | `date_locked` | Supersedes entries back to the default shift · audit |
@@ -241,10 +245,14 @@ A unit with no stored row is shown as `open`, `id: null`, `version: 0`. The firs
 | RP5 | `GET /reports/r5` | `report.r5` | exceptions: flagged punches, fence, late sync, device status |
 | RP6 | `GET /reports/r23` | `report.r23` | adjustments: HR corrections and automatic separately |
 | RP7 | `GET /reports/r26` | `report.r26` | settings history and assignments |
-| RP8 | `POST /exports` | `report.export` + the report's permission | Package 1 P3, `report_code` now also `r1–r5, r23, r26, payroll_input` |
+| RP7a | `GET /reports/branch-days` | `report.r1` | R10 days and minutes per employee per branch, a day shared by `costed_branches` minutes; `?from&to&branch_id&department_id&payroll_group_id&employee_id` |
+| RP7b | `GET /reports/r13` | `attendance.payroll_input.export` | R13 payroll input per employee: payable/present/half/absent/off/holiday days, deductions, late/early, unpaid minutes/hours/days, adjustments, days by branch. Provisional until periods lock (S9) |
+| RP8 | `POST /exports` | `report.export` + the report's permission | Package 1 P3, `report_code` now also `r1–r5, branch_days, r13, r23, r26`; optional `format: xlsx (default) | csv` (CSV is UTF-8 with BOM). PDF is the web's print view, not an export job |
 | DB1 | `GET /dashboard/attendance` | `dashboard.attendance` · scope | HR/Org Admin: today by branch (present, absent, late, on leave = 0 until Package 3), missed punches, pending approvals, devices offline. Manager: team and pending. Employee: M3. Cached 15 min per caller scope, `?refresh=true` bypasses (TEC-04) |
 
 R10 (days by branch) and R13 (payroll input summary) come from DY1 grouping and L9; they use the same report pattern and are listed in §14.
+
+All of RP1–RP6 also take `department_id`, `payroll_group_id` and `employee_id` (BRD §14), matched on the employee's job as of today; RP7 is organisation-wide and ignores them. In and out times come as `HH:MM` and punch times as `YYYY-MM-DD HH:MM`, both in the branch's zone. RP8 files use plain column headings, and r2 adds Present / Half day / Absent / Off totals per employee (added in build, 28 November 2026).
 
 ## 12. Internal jobs (`/internal`, Cloud Tasks with OIDC only)
 

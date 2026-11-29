@@ -1239,3 +1239,79 @@ async fn shift_auto_detect_end_to_end() {
     assert_eq!((a2["shift"]["code"].as_str(), a2["shift"]["detected"].as_bool()), (Some("EVE"), Some(false)), "{a2}");
     assert!(!has(&a2, "no_roster"), "{a2}");
 }
+
+#[tokio::test]
+#[ignore = "writes to the database in DATABASE_URL"]
+async fn break_templates_end_to_end() {
+    let w = world().await;
+    let admin = Some(w.admin.as_str());
+    let jobs_token = "jobs-token-jobs-token-jobs-token-bk9";
+    let bearer = format!("Bearer {jobs_token}");
+    let auth = [("authorization", bearer.as_str())];
+    let jobs = api::router(w.state.clone().with_jobs_token(jobs_token));
+    let d1: String = sqlx::query_scalar("SELECT ((now() AT TIME ZONE 'Asia/Kolkata')::date - 1)::text").fetch_one(&w.pool).await.unwrap();
+    let tpl = |key: &'static str, body: Value| {
+        let w = &w;
+        async move { call(w, Method::POST, "/v1/attendance/break-templates", Some(&w.admin), &[("idempotency-key", key)], Some(body)).await }
+    };
+
+    // BT2: an unpaid 30-minute lunch between 12 and 15, a paid 15-minute tea any time.
+    let (s, _, lun) = tpl("key-bt-lun", json!({ "code": "LUN", "name": "Lunch", "minutes": 30, "window_start": "12:00", "window_end": "15:00" })).await;
+    assert_eq!(s, StatusCode::CREATED, "{lun}");
+    let (s, _, tea) = tpl("key-bt-tea", json!({ "code": "TEA", "name": "Tea", "paid": true, "minutes": 15 })).await;
+    assert_eq!(s, StatusCode::CREATED, "{tea}");
+    let (s, _, b) = tpl("key-bt-bad", json!({ "code": "lun", "name": "Lunch again", "minutes": 0, "window_start": "12:00" })).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    let fields: Vec<&str> = b["errors"].as_array().unwrap().iter().filter_map(|e| e["field"].as_str()).collect();
+    assert!(["code", "minutes", "window_end"].iter().all(|f| fields.contains(f)), "{b}");
+    let (lun, tea) = (lun["id"].as_str().unwrap().to_string(), tea["id"].as_str().unwrap().to_string());
+
+    // A shift carries its named breaks; a split shift can't, and an unknown id is refused.
+    let gen = shift(&w, "key-bt-gen", json!({ "code": "GEN", "name": "General", "valid_from": "2026-01-01", "break_ids": [lun, tea] })).await;
+    let (s, _, g) = call(&w, Method::GET, &format!("/v1/attendance/shifts/{gen}/versions"), admin, &[], None).await;
+    assert_eq!((s, g["items"][0]["breaks"].as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{g}");
+    let split = json!({ "code": "SPL", "name": "Split", "valid_from": "2026-01-01", "kind": "split", "start_time": "07:00", "end_time": "20:00",
+        "break_kind": "fixed", "break_start": "11:00", "break_end": "16:00", "break_ids": [lun] });
+    let (s, _, b) = call(&w, Method::POST, "/v1/attendance/shifts", admin, &[("idempotency-key", "key-bt-spl")], Some(split)).await;
+    assert_eq!((s, b["errors"][0]["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("break_ids")), "{b}");
+    let (s, _, b) = call(&w, Method::POST, "/v1/attendance/shifts", admin, &[("idempotency-key", "key-bt-unk")],
+        Some(json!({ "code": "UNK", "name": "Unknown", "valid_from": "2026-01-01", "break_ids": [Uuid::new_v4()] }))).await;
+    assert_eq!((s, b["errors"][0]["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("break_ids")), "{b}");
+
+    // BT1 lists where each template is used.
+    let (_, _, l) = call(&w, Method::GET, "/v1/attendance/break-templates?state=active", admin, &[], None).await;
+    assert_eq!(l["items"][0]["shifts"], json!(["GEN"]), "{l}");
+
+    // Asha works GEN: a 40-minute lunch (10 over, BK-06) and a 15-minute tea (paid back).
+    let (s, e) = post(&w, "/v1/employees", "key-bt-emp", new_employee(&w, "Asha", "+919800000391")).await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let asha = e["id"].as_str().unwrap().to_string();
+    let body = json!({ "effective_from": "2026-04-01", "default_shift_id": gen, "allowed_shift_ids": [], "reason": "Assign shift" });
+    let (s, _, b) = call(&w, Method::PUT, &format!("/v1/attendance/employees/{asha}/shifts"), admin, &[("if-match", "\"1\"")], Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let entries: Vec<Value> = [("09:00:00", "13:00:00"), ("13:40:00", "16:00:00"), ("16:15:00", "18:00:00")]
+        .iter().map(|(i, o)| json!({ "employee_id": asha, "in_time": i, "out_time": o })).collect();
+    let (s, _, b) = call(&w, Method::POST, "/v1/attendance/manual-attendance", admin, &[("idempotency-key", "key-bt-man")],
+        Some(json!({ "branch_id": w.chn, "work_date": d1, "reason": "Device down", "entries": entries }))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    for _ in 0..30 {
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM app.outbox_events WHERE org_id = $1 AND dispatched_at IS NULL")
+            .bind(w.org).fetch_one(&w.pool).await.unwrap();
+        if left == 0 {
+            break;
+        }
+        let (s, _, b) = call_app(&jobs, Method::POST, "/internal/outbox/dispatch", None, &auth, None).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+    }
+    let (_, _, r) = call(&w, Method::GET, &format!("/v1/attendance/employees/{asha}/days/{d1}"), admin, &[], None).await;
+    assert_eq!((r["net_minutes"].as_i64(), r["break_minutes"].as_i64()), (Some(500), Some(40)), "{r}");
+    assert!(r["explanation"]["rules"].as_array().unwrap().iter().any(|x| x["setting"] == "BK-06"), "{r}");
+
+    // BT4: a template in use can be deactivated (with a reason); it can't be attached to a new version then.
+    let (s, _, b) = call(&w, Method::POST, &format!("/v1/attendance/break-templates/{tea}/deactivate"), admin, &[("if-match", "\"1\"")],
+        Some(json!({ "reason": "No tea break any more" }))).await;
+    assert_eq!((s, b["state"].as_str()), (StatusCode::OK, Some("inactive")), "{b}");
+    let (s, _, b) = call(&w, Method::POST, &format!("/v1/attendance/shifts/{gen}/versions"), admin, &[("idempotency-key", "key-bt-v2")],
+        Some(json!({ "valid_from": "2027-01-01", "break_ids": [lun, tea] }))).await;
+    assert_eq!((s, b["errors"][0]["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("break_ids")), "{b}");
+}

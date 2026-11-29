@@ -535,3 +535,36 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .tab-row.split .tab-tools > .filters > :not(.btn):not(.check) { flex: 1 1 110px; min-width: 100px; max-width: 200px; }
 .tab-row.split .tab-tools .search { flex: 0 1 180px; min-width: 140px; }
 .tab-tools > .filters > .tabs { flex: none; min-width: 0; } .tab-tools .tabs button { white-space: nowrap; }
+
+/* Roster grid cells */
+.rcell { min-width: 84px; border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; font-size: 12px; line-height: 1.3; text-align: left; }
+.rcell b { display: block; font-family: var(--mono, monospace); }
+.rcell small { color: var(--muted); font-size: 10.5px; }
+.rcell.def { border-style: dashed; color: var(--muted); }
+.rcell.off, .rcell.none { color: var(--muted); background: var(--input); }
+.rcell.hol { background: var(--tint); color: var(--accent); }
+.rcell .ell { display: block; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td:hover > .rcell { border-color: var(--accent); }
+
+/* Monthly register marks (R2) */
+.mark { display: inline-block; min-width: 26px; text-align: center; border-radius: 6px; padding: 2px 4px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.mark.good { color: var(--good, #3ecf8e); }
+.mark.warn { color: var(--warn); background: var(--warn-bg); }
+.mark.bad { color: var(--bad, #f87171); background: var(--bad-bg, transparent); }
+
+/* Report print view (Export → PDF): only the plain table prints. */
+.print-only { display: none; }
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  body > *:not(.print-only) { display: none !important; }
+  body { background: #fff !important; color: #000 !important; }
+  .print-only { display: block; font: 9px/1.35 system-ui, sans-serif; color: #000; }
+  .print-only h1 { font-size: 15px; margin: 0 0 2px; }
+  .print-only p { margin: 0 0 8px; color: #444; }
+  .print-only table { width: 100%; border-collapse: collapse; }
+  .print-only th, .print-only td { border: 1px solid #bbb; padding: 3px 4px; vertical-align: top; }
+  .print-only th { background: #eee; text-align: left; }
+  .print-only thead { display: table-header-group; }
+  .print-only tr { break-inside: avoid; }
+  .print-only .code, .print-only .pill, .print-only .mark { all: unset; }
+}

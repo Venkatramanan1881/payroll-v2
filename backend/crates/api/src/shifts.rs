@@ -25,6 +25,11 @@ const SHIFT: Kind = Kind { table: "shifts", target: "shift", manage: MANAGE, cod
 const TIMES: &str = "kind, start_time, end_time, is_night, night_date_rule, required_minutes, window_before_min, window_after_min,
     flex_earliest, flex_latest, core_start, core_end, break_kind, break_start, break_end, half_day_point, half_day_time";
 
+/// The named breaks of shift version `v` (BK-09), in window order.
+const BREAKS: &str = "(SELECT coalesce(jsonb_agg(jsonb_build_object('id', bt.id, 'code', bt.code, 'name', bt.name, 'paid', bt.paid,
+    'minutes', bt.minutes, 'window_start', bt.window_start, 'window_end', bt.window_end) ORDER BY bt.window_start NULLS LAST, bt.code), '[]')
+    FROM app.shift_version_breaks sb JOIN app.break_templates bt ON bt.id = sb.break_template_id WHERE sb.shift_version_id = v.id)";
+
 /// A version as the API shows it. Stored `approved` reads as scheduled / active / superseded by date (§1.6).
 fn version_sql(today: NaiveDate) -> String {
     format!(
@@ -34,7 +39,8 @@ fn version_sql(today: NaiveDate) -> String {
                          WHEN v.valid_from = (SELECT max(w.valid_from) FROM app.shift_versions w
                               WHERE w.shift_id = v.shift_id AND w.state = 'approved' AND w.valid_from <= DATE '{today}') THEN 'active'
                          ELSE 'superseded' END)
-         || (SELECT to_jsonb(x) FROM (SELECT {TIMES}) x)"
+         || (SELECT to_jsonb(x) FROM (SELECT {TIMES}) x)
+         || jsonb_build_object('breaks', {BREAKS})"
     )
 }
 
@@ -66,8 +72,37 @@ fn shift_errors(t: &ShiftTimes) -> ApiResult<()> {
 /// Splits a flat body into its named keys and the shift times (the rest).
 fn split_times(raw: Value, keys: &[&str]) -> ApiResult<(Map<String, Value>, ShiftTimes)> {
     let Value::Object(mut m) = raw else { return Err(bad_param("body", "Send a JSON object").into()) };
+    if m.contains_key("breaks") {
+        return Err(AppError::unprocessable("unknown_field", "Request not valid", "Send `break_ids`, not `breaks`").into());
+    }
     let own = keys.iter().filter_map(|k| m.remove(*k).map(|v| (k.to_string(), v))).collect();
     Ok((own, parse(Value::Object(m))?))
+}
+
+/// `break_ids` → the active break templates, into `times.breaks` (BK-09).
+async fn load_breaks(tx: &mut Tx, own: &Map<String, Value>, times: &mut ShiftTimes, errs: &mut Vec<FieldError>) -> ApiResult<()> {
+    let ids: Vec<Uuid> = match own.get("break_ids") {
+        None | Some(Value::Null) => return Ok(()),
+        Some(v) => match serde_json::from_value::<Vec<Uuid>>(v.clone()) {
+            Ok(ids) => ids,
+            Err(_) => {
+                errs.push(FieldError::new("break_ids", "invalid_value", "A list of break template ids"));
+                return Ok(());
+            }
+        },
+    };
+    let found: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'code', code, 'name', name, 'paid', paid, 'minutes', minutes,
+           'window_start', window_start, 'window_end', window_end)), '[]') FROM app.break_templates WHERE id = ANY($1) AND state = 'active'",
+    )
+    .bind(&ids)
+    .fetch_one(&mut **tx)
+    .await?;
+    times.breaks = serde_json::from_value(found).map_err(|_| AppError::internal())?;
+    if times.breaks.len() != ids.iter().collect::<std::collections::HashSet<_>>().len() {
+        errs.push(FieldError::new("break_ids", "invalid_value", "Choose active break templates"));
+    }
+    Ok(())
 }
 
 fn date_of(own: &Map<String, Value>, key: &str, errs: &mut Vec<FieldError>) -> Option<NaiveDate> {
@@ -107,6 +142,13 @@ async fn add_version(ctx: &mut Ctx, shift: Uuid, branch: Option<Uuid>, from: Nai
     .bind(serde_json::to_value(times).expect("times serialise"))
     .fetch_one(&mut *ctx.tx)
     .await?;
+    let ids: Vec<Uuid> = times.breaks.iter().map(|b| b.id).collect();
+    sqlx::query("INSERT INTO app.shift_version_breaks (org_id, shift_version_id, break_template_id) SELECT $1, $2, unnest($3::uuid[])")
+        .bind(ctx.org_id)
+        .bind(id)
+        .bind(&ids)
+        .execute(&mut *ctx.tx)
+        .await?;
     ctx.event("ScheduleChanged", "shift", shift, json!({ "shift_id": shift, "from": from })).await?;
     Ok(id)
 }
@@ -148,7 +190,7 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
     if let Some((s, b)) = ctx.idempotency_begin(&headers, "POST /v1/attendance/shifts", &raw).await? {
         return Ok(employee_response(StatusCode::from_u16(s).unwrap_or(StatusCode::OK), b));
     }
-    let (own, times) = split_times(raw, &["code", "name", "branch_id", "valid_from"])?;
+    let (own, mut times) = split_times(raw, &["code", "name", "branch_id", "valid_from", "break_ids"])?;
     let mut errs = Vec::new();
     let text = |k: &str, errs: &mut Vec<FieldError>| match own.get(k).and_then(Value::as_str).map(str::trim) {
         Some(s) if !s.is_empty() => Some(s.to_string()),
@@ -167,6 +209,7 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
         }),
     };
     check_item(&mut ctx.tx, "branches", branch, "branch_id", &mut errs).await?;
+    load_breaks(&mut ctx.tx, &own, &mut times, &mut errs).await?;
     errs.extend(times.check().into_iter().map(|(f, c, m)| FieldError::new(f, c, m)));
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
@@ -268,9 +311,10 @@ pub async fn version_create(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderM
     if let Some((s, b)) = ctx.idempotency_begin(&headers, &format!("POST /v1/attendance/shifts/{id}/versions"), &raw).await? {
         return Ok(employee_response(StatusCode::from_u16(s).unwrap_or(StatusCode::OK), b));
     }
-    let (own, times) = split_times(raw, &["valid_from", "reason"])?;
+    let (own, mut times) = split_times(raw, &["valid_from", "reason", "break_ids"])?;
     let mut errs = Vec::new();
     let from = date_of(&own, "valid_from", &mut errs);
+    load_breaks(&mut ctx.tx, &own, &mut times, &mut errs).await?;
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }

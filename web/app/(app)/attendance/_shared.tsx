@@ -41,12 +41,12 @@ export function Outcome({ value }: { value: { applied?: number; unchanged?: numb
 }
 
 /** One employee, searched on the server as you type. */
-export function EmployeePicker({ label = "Employee", value, onChange, name, error }: { label?: string; value: string; onChange: (v: string) => void; name?: string; error?: any }) {
+export function EmployeePicker({ label = "Employee", value, onChange, name, error, placeholder = "Choose…" }: { label?: string; value: string; onChange: (v: string) => void; name?: string; error?: any; placeholder?: string }) {
   const [q, setQ] = useState("");
   const emp = useEmployeeOptions(q || undefined);
   return (
     <Field label={label} name={name} error={error}>
-      <Select value={value} onChange={onChange} options={emp.options} onSearch={setQ} placeholder="Choose…" />
+      <Select value={value} onChange={onChange} options={emp.options} onSearch={setQ} placeholder={placeholder} />
     </Field>
   );
 }

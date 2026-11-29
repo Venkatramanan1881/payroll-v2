@@ -580,7 +580,7 @@ const label = (h: ReactNode, i: number) => text(h) || `Column ${i + 1}`;
  * already loaded; cards on phones. Columns whose cell is plain text or a number sort, search and export by it.
  * shortcut: search/sort/paging cover only the loaded rows; server-side filters stay above the table.
  */
-export function Table<T>({ rows, cols, onRow, empty, name = "export", search = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean }) {
+export function Table<T>({ rows, cols, onRow, empty, name = "export", search = true, exports = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ i: number; asc: boolean } | null>(null);
   const [hidden, setHidden] = useState<Record<number, boolean>>({});
@@ -588,6 +588,13 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(25);
   const menuRef = useRef<HTMLDivElement>(null);
+  // PDF: render every row into the print view, then open the browser's print (Save as PDF). print() blocks until closed.
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!printing) return;
+    window.print();
+    setPrinting(false);
+  }, [printing]);
   useEffect(() => {
     if (!menu) return;
     const down = (e: MouseEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
@@ -629,9 +636,27 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
     URL.revokeObjectURL(a.href);
   };
   const [first, second, ...rest] = shown;
+  const printView =
+    printing &&
+    createPortal(
+      <div className="print-only">
+        <h1>{document.querySelector("h1")?.textContent || name}</h1>
+        <p>{list.length} rows · printed {new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
+        <table>
+          <thead><tr>{shown.filter((c) => text(c.h)).map((c) => <th key={c.i} style={{ textAlign: c.right ? "right" : undefined }}>{c.h}</th>)}</tr></thead>
+          <tbody>
+            {list.map((r, i) => (
+              <tr key={i}>{shown.filter((c) => text(c.h)).map((c) => <td key={c.i} style={{ textAlign: c.right ? "right" : undefined }}>{c.c(r)}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>,
+      document.body,
+    );
 
   return (
     <div>
+      {printView}
       {tools && (
         <div className="tbl-bar">
           {/* Search, Columns and Export go to the tab row with the page filters (TabTools); here only inside a modal. */}
@@ -658,7 +683,9 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
                   </div>
                 )}
               </div>
-              <Button icon="download" onClick={csv} aria-label="Export CSV" title="Export CSV"><span className="lbl">Export CSV</span></Button>
+              {exports && <Button icon="download" onClick={csv} aria-label="Export CSV" title="Export CSV"><span className="lbl">Export CSV</span></Button>}
+              {/* shortcut: PDF is the browser's print view, not audited; build on the server if PDFs must be audited. */}
+              {exports && <Button icon="picture_as_pdf" onClick={() => setPrinting(true)} aria-label="Export PDF" title="Export PDF"><span className="lbl">PDF</span></Button>}
             </div>
           </TabTools>
         </div>

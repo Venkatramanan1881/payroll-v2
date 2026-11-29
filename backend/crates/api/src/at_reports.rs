@@ -13,12 +13,26 @@ use shared::AppError;
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
-pub(crate) const CODES: [&str; 7] = ["r1", "r2", "r3", "r4", "r5", "r23", "r26"];
+pub(crate) const CODES: [&str; 9] = ["r1", "r2", "r3", "r4", "r5", "branch_days", "r13", "r23", "r26"];
+
+/// The permission a report needs. BRD R10 (days by branch) is `branch_days` here because Package 1 already uses
+/// r10 for headcount; it reads the same day results as R1. R13 is the payroll input (US-AT-40).
+fn permission(code: &str) -> String {
+    match code {
+        "branch_days" => "report.r1".into(),
+        "r13" => "attendance.payroll_input.export".into(),
+        c => format!("report.{c}"),
+    }
+}
 // shortcut: no paging on screen reports; capped here, large ones go through exports.
 const MAX_ROWS: i64 = 50_000;
 
 const EMP: &str = "'employee_code', e.employee_code, 'full_name', e.full_name";
 const BRANCH: &str = "(SELECT b.short_code FROM app.branches b WHERE b.id = d.branch_id)";
+/// A day's punch time as HH:MM in its branch's zone (BR-11).
+fn local(col: &str) -> String {
+    format!("to_char({col} AT TIME ZONE coalesce((SELECT b.time_zone FROM app.branches b WHERE b.id = d.branch_id), 'Asia/Kolkata'), 'HH24:MI')")
+}
 
 pub(crate) struct Report {
     pub columns: Vec<String>,
@@ -29,18 +43,26 @@ struct Params {
     from: NaiveDate,
     to: NaiveDate,
     branch: Option<Uuid>,
+    department: Option<Uuid>,
+    group: Option<Uuid>,
+    employee: Option<Uuid>,
 }
 
-/// `from`/`to` (default the last 7 days, at most 62) or `date` for one day, and `branch_id`.
+/// `from`/`to` (default the last 7 days, at most 62) or `date` for one day, `branch_id`, and the employee filters
+/// `department_id`, `payroll_group_id`, `employee_id` (§14: every report filters by these).
 fn params(pairs: &[(String, String)]) -> ApiResult<Params> {
-    let (mut from, mut to, mut branch) = (None, None, None);
+    let (mut from, mut to, mut branch, mut department, mut group, mut employee) = (None, None, None, None, None, None);
     let date = |v: &str, n: &str| v.parse::<NaiveDate>().map_err(|_| bad_param(n, "Use YYYY-MM-DD"));
+    let id = |v: &str, n: &str| v.parse::<Uuid>().map(Some).map_err(|_| bad_param(n, "Not an id"));
     for (k, v) in pairs {
         match k.as_str() {
             "from" => from = Some(date(v, "from")?),
             "to" => to = Some(date(v, "to")?),
             "date" => (from, to) = (Some(date(v, "date")?), Some(date(v, "date")?)),
-            "branch_id" => branch = Some(v.parse::<Uuid>().map_err(|_| bad_param("branch_id", "Not an id"))?),
+            "branch_id" => branch = id(v, "branch_id")?,
+            "department_id" => department = id(v, "department_id")?,
+            "payroll_group_id" => group = id(v, "payroll_group_id")?,
+            "employee_id" => employee = id(v, "employee_id")?,
             _ => return Err(AppError::unprocessable("unknown_field", "Unknown query parameter", format!("`{k}` is not supported")).into()),
         }
     }
@@ -49,19 +71,28 @@ fn params(pairs: &[(String, String)]) -> ApiResult<Params> {
     if to < from || (to - from).num_days() >= 62 {
         return Err(AppError::unprocessable("range_too_long", "Range not valid", "to must be on or after from, at most 62 days").into());
     }
-    Ok(Params { from, to, branch })
+    Ok(Params { from, to, branch, department, group, employee })
 }
 
-/// `SELECT {select}` over employees `e` (job `jv`) in the caller's view scope, joined by `join`, then `tail`.
-async fn scoped(ctx: &mut Ctx, select: &str, join: impl FnOnce(&mut QueryBuilder<'static, Postgres>), tail: &str) -> ApiResult<Vec<Value>> {
+/// `SELECT {select}` over employees `e` (job `jv`) in the caller's view scope and `p`'s employee filters, joined by
+/// `join`, then `tail`.
+// shortcut: department and payroll group are the employee's as of today, not as of each day in the range;
+// filter per day when moves inside a report range matter.
+async fn scoped(ctx: &mut Ctx, p: &Params, select: &str, join: impl FnOnce(&mut QueryBuilder<'static, Postgres>), tail: &str) -> ApiResult<Vec<Value>> {
     let scope = ctx.scope("employee.view")?;
     let as_of = today();
     let em = em_settings(&mut ctx.tx, as_of).await?;
     let mut qb = QueryBuilder::new(format!("SELECT {select}"));
     push_from(&mut qb, as_of);
     join(&mut qb);
-    qb.push(" WHERE ");
+    qb.push(" WHERE (");
     push_scope(&mut qb, &scope, Access::View, ctx.employee_id, em.hr_allowed_branch_access, as_of);
+    qb.push(")");
+    for (col, v) in [("jv.department_id", p.department), ("jv.payroll_group_id", p.group), ("e.id", p.employee)] {
+        if let Some(v) = v {
+            qb.push(format!(" AND {col} = ")).push_bind(v);
+        }
+    }
     qb.push(format!(" {tail} LIMIT {MAX_ROWS}"));
     Ok(qb.build_query_scalar().fetch_all(&mut *ctx.tx).await?)
 }
@@ -82,7 +113,7 @@ fn cols(c: &[&str]) -> Vec<String> {
 
 /// The report's rows. Checks the report's own permission.
 pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)]) -> ApiResult<Report> {
-    ctx.scope(&format!("report.{code}"))?;
+    ctx.scope(&permission(code))?;
     let p = params(pairs)?;
     Ok(match code {
         // r1 daily attendance.
@@ -90,9 +121,10 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             columns: cols(&["work_date", "employee_code", "full_name", "branch", "shift", "status", "first_in", "last_out", "net_minutes", "late_minutes", "early_minutes", "flags"]),
             rows: scoped(
                 ctx,
+                &p,
                 &format!("jsonb_build_object('work_date', d.work_date, {EMP}, 'branch', {BRANCH}, 'shift', d.detail->'shift'->>'code', 'status', d.status,
-                    'first_in', d.first_in, 'last_out', d.last_out, 'net_minutes', d.net_minutes, 'late_minutes', d.late_minutes,
-                    'early_minutes', d.early_minutes, 'flags', array_to_string(d.flags, ', '))"),
+                    'first_in', {fi}, 'last_out', {lo}, 'net_minutes', d.net_minutes, 'late_minutes', d.late_minutes,
+                    'early_minutes', d.early_minutes, 'flags', array_to_string(d.flags, ', '))", fi = local("d.first_in"), lo = local("d.last_out")),
                 days_join(&p),
                 "ORDER BY d.work_date, e.employee_code",
             )
@@ -105,6 +137,7 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             columns.extend(dates);
             let rows = scoped(
                 ctx,
+                &p,
                 &format!("jsonb_build_object({EMP}) || jsonb_object_agg(d.work_date::text, CASE d.status WHEN 'present' THEN 'P' WHEN 'half_day' THEN 'HD'
                     WHEN 'absent' THEN 'A' WHEN 'absent_pending' THEN 'A?' WHEN 'weekly_off' THEN 'WO' WHEN 'holiday' THEN 'H'
                     WHEN 'holiday_unpaid' THEN 'HU' ELSE 'LL' END)"),
@@ -120,6 +153,7 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             columns: cols(&["employee_code", "full_name", "late_marks", "late_minutes", "early_marks", "early_minutes", "deduction_days"]),
             rows: scoped(
                 ctx,
+                &p,
                 &format!("jsonb_build_object({EMP}, 'late_marks', count(*) FILTER (WHERE d.late_mark), 'late_minutes', sum(d.late_minutes),
                     'early_marks', count(*) FILTER (WHERE d.early_mark), 'early_minutes', sum(d.early_minutes), 'deduction_days', sum(d.deduction_days))"),
                 days_join(&p),
@@ -132,10 +166,11 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             columns: cols(&["work_date", "employee_code", "full_name", "branch", "status", "first_in", "last_out", "finalised", "regularisations"]),
             rows: scoped(
                 ctx,
-                &format!("jsonb_build_object('work_date', d.work_date, {EMP}, 'branch', {BRANCH}, 'status', d.status, 'first_in', d.first_in,
-                    'last_out', d.last_out, 'finalised', d.finalised_at IS NOT NULL,
+                &p,
+                &format!("jsonb_build_object('work_date', d.work_date, {EMP}, 'branch', {BRANCH}, 'status', d.status, 'first_in', {fi},
+                    'last_out', {lo}, 'finalised', d.finalised_at IS NOT NULL,
                     'regularisations', (SELECT string_agg(q.kind || ': ' || q.state, ', ' ORDER BY q.created_at) FROM app.regularisation_requests q
-                                        WHERE q.employee_id = e.id AND q.work_date = d.work_date))"),
+                                        WHERE q.employee_id = e.id AND q.work_date = d.work_date))", fi = local("d.first_in"), lo = local("d.last_out")),
                 days_join(&p),
                 "AND 'missed_punch' = ANY (d.flags) ORDER BY d.work_date, e.employee_code",
             )
@@ -147,7 +182,9 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             columns: cols(&["punched_at", "employee_code", "full_name", "source", "direction", "flags", "fence_distance_m", "review"]),
             rows: scoped(
                 ctx,
-                &format!("jsonb_build_object('punched_at', p.punched_at, {EMP}, 'source', p.source, 'direction', p.direction,
+                &p,
+                &format!("jsonb_build_object('punched_at', to_char(p.punched_at AT TIME ZONE coalesce((SELECT b.time_zone FROM app.branches b
+                    WHERE b.id = coalesce(p.branch_id, jv.master_branch_id)), 'Asia/Kolkata'), 'YYYY-MM-DD HH24:MI'), {EMP}, 'source', p.source, 'direction', p.direction,
                     'flags', array_to_string(p.flags, ', '), 'fence_distance_m', p.fence_distance_m,
                     'review', (SELECT r.state FROM app.punch_reviews r WHERE r.punch_id = p.id))"),
                 |qb| {
@@ -164,10 +201,70 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             )
             .await?,
         },
+        // R10 days worked by branch: each day's worked minutes as costed per branch (E17), and its day value
+        // (present 1, half day 0.5) shared out in the same proportion.
+        "branch_days" => Report {
+            columns: cols(&["branch", "employee_code", "full_name", "days_worked", "worked_minutes"]),
+            rows: scoped(
+                ctx,
+                &p,
+                &format!("jsonb_build_object('branch', (SELECT b.short_code FROM app.branches b WHERE b.id = c.branch_id), {EMP},
+                    'days_worked', round(sum(c.minutes::numeric / c.total * CASE d.status WHEN 'present' THEN 1 WHEN 'half_day' THEN 0.5 ELSE 0 END), 2),
+                    'worked_minutes', sum(c.minutes))"),
+                |qb| {
+                    qb.push(" JOIN app.day_results d ON d.employee_id = e.id AND d.is_current AND d.work_date BETWEEN ").push_bind(p.from).push(" AND ").push_bind(p.to);
+                    qb.push(
+                        " JOIN LATERAL (SELECT (x->>'branch_id')::uuid AS branch_id, (x->>'minutes')::int AS minutes,
+                            sum((x->>'minutes')::int) OVER () AS total FROM jsonb_array_elements(d.detail->'costed_branches') x) c ON c.total > 0",
+                    );
+                    if let Some(b) = p.branch {
+                        qb.push(" AND c.branch_id = ").push_bind(b);
+                    }
+                },
+                "GROUP BY c.branch_id, e.id, e.employee_code, e.full_name ORDER BY (SELECT b.short_code FROM app.branches b WHERE b.id = c.branch_id), e.employee_code",
+            )
+            .await?,
+        },
+        // R13 payroll input summary (US-AT-40): per employee for the range.
+        // shortcut: provisional over any range; built from a locked period with period-end penalties once S9 is
+        // built, and deduction reasons come with it.
+        "r13" => Report {
+            columns: cols(&["employee_code", "full_name", "payable_days", "present_days", "half_days", "absent_days", "weekly_offs", "holidays",
+                "deduction_days", "late_marks", "late_minutes", "early_marks", "early_minutes", "unpaid_minutes", "unpaid_hours", "unpaid_days",
+                "adjustments", "days_by_branch"]),
+            rows: scoped(
+                ctx,
+                &p,
+                &format!("jsonb_build_object({EMP},
+                    'payable_days', sum(CASE d.status WHEN 'present' THEN 1 WHEN 'half_day' THEN 0.5 WHEN 'weekly_off' THEN 1 WHEN 'holiday' THEN 1 ELSE 0 END),
+                    'present_days', count(*) FILTER (WHERE d.status = 'present'), 'half_days', count(*) FILTER (WHERE d.status = 'half_day'),
+                    'absent_days', count(*) FILTER (WHERE d.status IN ('absent', 'absent_pending')),
+                    'weekly_offs', count(*) FILTER (WHERE d.status = 'weekly_off'), 'holidays', count(*) FILTER (WHERE d.status IN ('holiday', 'holiday_unpaid')),
+                    'deduction_days', sum(d.deduction_days),
+                    'late_marks', count(*) FILTER (WHERE d.late_mark), 'late_minutes', sum(d.late_minutes),
+                    'early_marks', count(*) FILTER (WHERE d.early_mark), 'early_minutes', sum(d.early_minutes),
+                    'unpaid_minutes', sum(coalesce((d.detail->>'deduct_minutes')::int, 0)),
+                    'unpaid_hours', round(sum(coalesce((d.detail->>'deduct_minutes')::int, 0)) / 60.0, 2),
+                    'unpaid_days', round(sum(coalesce((d.detail->>'deduct_minutes')::int, 0)::numeric / coalesce(sv.required_minutes, 480)), 2),
+                    'adjustments', (SELECT count(*) FROM app.adjustments a WHERE a.employee_id = e.id AND a.original_date BETWEEN {from} AND {to}),
+                    'days_by_branch', (SELECT string_agg(b.short_code || ' ' || n, ', ' ORDER BY b.short_code) FROM (
+                        SELECT x.branch_id, count(*) AS n FROM app.day_results x WHERE x.employee_id = e.id AND x.is_current
+                          AND x.work_date BETWEEN {from} AND {to} AND x.status IN ('present', 'half_day') GROUP BY x.branch_id) g
+                        JOIN app.branches b ON b.id = g.branch_id))",
+                    from = format!("DATE '{}'", p.from), to = format!("DATE '{}'", p.to)),
+                |qb| {
+                    days_join(&p)(qb);
+                    qb.push(" LEFT JOIN app.shift_versions sv ON sv.id = d.shift_version_id");
+                },
+                "GROUP BY e.id, e.employee_code, e.full_name ORDER BY e.employee_code",
+            )
+            .await?,
+        },
         // r23 adjustments: HR corrections (day overrides) and automatic adjustments, one `type` column apart.
         "r23" => {
             let mut rows = scoped(
                 ctx,
+                &p,
                 &format!("jsonb_build_object('type', 'hr_correction', 'date', o.work_date, {EMP}, 'kind', coalesce(o.status::text, 'fields'),
                     'detail', jsonb_build_object('net_minutes', o.net_minutes) || o.fields, 'reason', o.reason, 'created_at', o.created_at, 'voided', o.voided_at IS NOT NULL)"),
                 |qb| {
@@ -179,6 +276,7 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             rows.extend(
                 scoped(
                     ctx,
+                    &p,
                     &format!("jsonb_build_object('type', 'automatic', 'date', a.original_date, {EMP}, 'kind', a.kind,
                         'detail', jsonb_build_object('days_delta', a.days_delta, 'minutes_delta', a.minutes_delta), 'reason', a.reason, 'created_at', a.created_at, 'voided', false)"),
                     |qb| {
@@ -212,17 +310,69 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
     })
 }
 
+/// A column's heading in the spreadsheet; register dates stay as dates.
+fn heading(c: &str) -> String {
+    let named = match c {
+        "work_date" => "Date",
+        "employee_code" => "Employee code",
+        "full_name" => "Employee",
+        "first_in" => "First in",
+        "last_out" => "Last out",
+        "net_minutes" => "Worked (min)",
+        "late_minutes" => "Late (min)",
+        "early_minutes" => "Early (min)",
+        "deduction_days" => "Days deducted",
+        "punched_at" => "Punched at",
+        "fence_distance_m" => "Distance from fence (m)",
+        "valid_from" => "From",
+        "valid_to" => "To",
+        "created_at" => "Made at",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return named.to_string();
+    }
+    let mut out = c.replace('_', " ");
+    if let Some(f) = out.get_mut(0..1) {
+        f.make_ascii_uppercase();
+    }
+    out
+}
+
+/// R2 totals per employee, as on screen: (heading, codes counted).
+const REGISTER_TOTALS: [(&str, &[&str]); 4] = [("Present", &["P"]), ("Half day", &["HD"]), ("Absent", &["A", "A?"]), ("Off", &["WO", "H", "HU"])];
+
 /// The report as spreadsheet rows, header first (RP8).
 pub(crate) async fn sheet(ctx: &mut Ctx, code: &str, pairs: &[(String, String)]) -> ApiResult<Vec<Vec<String>>> {
-    let r = build(ctx, code, pairs).await?;
+    let mut r = build(ctx, code, pairs).await?;
+    if code == "r2" {
+        let dates: Vec<String> = r.columns[2..].to_vec();
+        for row in &mut r.rows {
+            for (h, codes) in REGISTER_TOTALS {
+                let n = dates.iter().filter(|d| row[d.as_str()].as_str().is_some_and(|v| codes.contains(&v))).count();
+                row[h] = json!(n);
+            }
+        }
+        r.columns.splice(2..2, REGISTER_TOTALS.iter().map(|(h, _)| h.to_string()));
+    }
     let text = |v: &Value| match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
         o => o.to_string(),
     };
-    let mut out = vec![r.columns.clone()];
+    let mut out = vec![r.columns.iter().map(|c| heading(c)).collect()];
     out.extend(r.rows.iter().map(|row| r.columns.iter().map(|c| text(&row[c])).collect()));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn headings_read_plainly() {
+        assert_eq!(super::heading("net_minutes"), "Worked (min)");
+        assert_eq!(super::heading("decided_by"), "Decided by");
+        assert_eq!(super::heading("2026-11-01"), "2026-11-01");
+    }
 }
 
 async fn respond(mut ctx: Ctx, code: &str, raw: Option<String>) -> ApiResult<Json<Value>> {
@@ -247,6 +397,12 @@ pub async fn r4(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
 pub async fn r5(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
     respond(ctx, "r5", raw).await
 }
+pub async fn branch_days(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
+    respond(ctx, "branch_days", raw).await
+}
+pub async fn r13(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
+    respond(ctx, "r13", raw).await
+}
 pub async fn r23(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
     respond(ctx, "r23", raw).await
 }
@@ -265,8 +421,10 @@ pub async fn dashboard(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<
         return Err(AppError::unprocessable("unknown_field", "Unknown query parameter", format!("`{k}` is not supported")).into());
     }
     let day = today();
+    let all = Params { from: day, to: day, branch: None, department: None, group: None, employee: None };
     let branches = scoped(
         &mut ctx,
+        &all,
         "jsonb_build_object('branch', (SELECT jsonb_build_object('id', b.id, 'short_code', b.short_code, 'name', b.name) FROM app.branches b WHERE b.id = d.branch_id),
             'present', count(*) FILTER (WHERE d.status IN ('present', 'half_day')), 'absent', count(*) FILTER (WHERE d.status IN ('absent', 'absent_pending')),
             'late', count(*) FILTER (WHERE d.late_mark), 'on_leave', 0, 'missed_punches', count(*) FILTER (WHERE 'missed_punch' = ANY (d.flags)))",
@@ -279,6 +437,7 @@ pub async fn dashboard(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<
     // The three counts in one query: each round trip to the database costs.
     let counts = scoped(
         &mut ctx,
+        &all,
         "jsonb_build_object(
             'punch_reviews', coalesce(sum((SELECT count(*) FROM app.punch_reviews r WHERE r.employee_id = e.id AND r.state = 'pending')), 0),
             'regularisations', coalesce(sum((SELECT count(*) FROM app.regularisation_requests q

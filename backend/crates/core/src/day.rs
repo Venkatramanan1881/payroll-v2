@@ -5,7 +5,7 @@
 //! Period-end work (count- and minute-based penalties, LM-24, absconding, same-week compensation) is not here (BR-10).
 
 use crate::policy::*;
-use crate::shifts::{HalfDayPoint, NightDateRule, ShiftKind, ShiftTimes};
+use crate::shifts::{HalfDayPoint, NamedBreak, NightDateRule, ShiftKind, ShiftTimes};
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Serialize;
 use uuid::Uuid;
@@ -331,6 +331,49 @@ fn read(punches: &[Punch], s: &AtSettings, flags: &mut Vec<&'static str>, rules:
     (merged, open, unpaired)
 }
 
+/// How a day's gaps fit the shift's named breaks (BK-09), in minutes.
+#[derive(Debug, Default, PartialEq)]
+struct NamedFit {
+    /// Paid break time taken, up to each break's length: not deducted.
+    paid: i64,
+    /// Time over a break's length, plus gaps that match no break (BK-06).
+    excess: i64,
+    /// Unpaid breaks not punched at all: deducted under a fixed auto-deduct policy.
+    unpunched_unpaid: i64,
+    /// A gap matched no break while some break has a window (BK-07).
+    outside: bool,
+}
+
+/// Each gap, in order, takes the first unused break whose window holds it, else the first unused one
+/// without a window.
+fn match_named(gaps: &[Span], breaks: &[NamedBreak], start: NaiveDateTime) -> NamedFit {
+    let win = |b: &NamedBreak| Some((in_shift(start, b.window_start?), in_shift(start, b.window_end?)));
+    let mut used = vec![false; breaks.len()];
+    let mut fit = NamedFit::default();
+    for &(a, z) in gaps {
+        let len = mins(a, z);
+        let pick = (0..breaks.len())
+            .find(|&i| !used[i] && win(&breaks[i]).is_some_and(|(ws, we)| ws <= a && z <= we))
+            .or_else(|| (0..breaks.len()).find(|&i| !used[i] && win(&breaks[i]).is_none()));
+        match pick {
+            Some(i) => {
+                used[i] = true;
+                let b = &breaks[i];
+                fit.excess += (len - b.minutes as i64).max(0);
+                if b.paid {
+                    fit.paid += len.min(b.minutes as i64);
+                }
+            }
+            None => {
+                fit.excess += len;
+                fit.outside |= breaks.iter().any(|b| b.window_start.is_some());
+            }
+        }
+    }
+    fit.unpunched_unpaid = breaks.iter().zip(&used).filter(|(b, u)| !**u && !b.paid).map(|(b, _)| b.minutes as i64).sum();
+    fit
+}
+
 pub fn calculate(d: &DayInput) -> DayOutcome {
     let s = d.settings;
     let mut flags: Vec<&'static str> = Vec::new();
@@ -400,27 +443,47 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     let shift_break = d.shift.and_then(|sh| Some((sh.break_start?, sh.break_end?))).zip(span).map(|((a, b), (st, _))| (in_shift(st, a), in_shift(st, b)));
     let mut extra_break = 0; // deducted on top of the gaps
     let mut early_from_break = 0;
-    let allowance = match shift_break {
-        Some((a, b)) => mins(a, b),
-        None => s.break_cap_minutes.unwrap_or(s.break_minutes) as i64,
-    };
-    if s.break_paid {
-        extra_break = -gap_total.min(s.break_minutes as i64);
-    } else if shift_break.is_none() {
-        match s.break_type {
-            BreakType::None => {}
-            // shortcut: the fixed break is deducted only from a day longer than half the required hours, so
-            // a half day (E12) keeps its hours; revisit if a policy needs the break on every worked day.
-            BreakType::FixedAutoDeduct if gross > required / 2 => extra_break = (s.break_minutes as i64 - gap_total).max(0),
-            BreakType::FixedAutoDeduct => {}
-            _ if gap_total == 0 && s.auto_deduct_unpunched && gross >= s.auto_deduct_after_hours.unwrap_or(0) as i64 * 60 => {
-                extra_break = s.auto_deduct_minutes.unwrap_or(0) as i64
+    let named = d.shift.map(|sh| &sh.breaks[..]).unwrap_or(&[]);
+    let (excess, outside) = match span {
+        // BK-09: the shift's named breaks replace the policy set's single break.
+        Some((st, _)) if !named.is_empty() && shift_break.is_none() => {
+            let nb = match_named(&gaps, named, st);
+            extra_break = -nb.paid;
+            if s.break_type == BreakType::FixedAutoDeduct && gross > required / 2 {
+                extra_break += nb.unpunched_unpaid;
             }
-            _ => {}
+            (nb.excess, nb.outside)
         }
-    }
+        _ => {
+            let allowance = match shift_break {
+                Some((a, b)) => mins(a, b),
+                None => s.break_cap_minutes.unwrap_or(s.break_minutes) as i64,
+            };
+            if s.break_paid {
+                extra_break = -gap_total.min(s.break_minutes as i64);
+            } else if shift_break.is_none() {
+                match s.break_type {
+                    BreakType::None => {}
+                    // shortcut: the fixed break is deducted only from a day longer than half the required hours, so
+                    // a half day (E12) keeps its hours; revisit if a policy needs the break on every worked day.
+                    BreakType::FixedAutoDeduct if gross > required / 2 => extra_break = (s.break_minutes as i64 - gap_total).max(0),
+                    BreakType::FixedAutoDeduct => {}
+                    _ if gap_total == 0 && s.auto_deduct_unpunched && gross >= s.auto_deduct_after_hours.unwrap_or(0) as i64 * 60 => {
+                        extra_break = s.auto_deduct_minutes.unwrap_or(0) as i64
+                    }
+                    _ => {}
+                }
+            }
+            let excess = if matches!(s.break_type, BreakType::FixedAutoDeduct | BreakType::None) && shift_break.is_none() { 0 } else { (gap_total - allowance).max(0) };
+            let win = shift_break.or_else(|| Some((s.break_window_start?, s.break_window_end?)).zip(span).map(|((a, b), (st, _))| (in_shift(st, a), in_shift(st, b))));
+            let outside = match (s.break_type, win) {
+                (BreakType::Window, Some((a, b))) => gaps.iter().any(|(x, y)| *x < a || *y > b),
+                _ => false,
+            };
+            (excess, outside)
+        }
+    };
     // BK-06: break taken beyond the allowance.
-    let excess = if matches!(s.break_type, BreakType::FixedAutoDeduct | BreakType::None) && shift_break.is_none() { 0 } else { (gap_total - allowance).max(0) };
     if excess > 0 {
         match s.excess_break {
             ExcessBreak::Deduct => rules.push(("BK-06", format!("{excess} minutes over the break deducted"))),
@@ -432,11 +495,8 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         }
     }
     // BK-07: a break outside the window.
-    let win = shift_break.or_else(|| Some((s.break_window_start?, s.break_window_end?)).zip(span).map(|((a, b), (st, _))| (in_shift(st, a), in_shift(st, b))));
-    if let (BreakType::Window, Some((a, b))) = (s.break_type, win) {
-        if gaps.iter().any(|(x, y)| *x < a || *y > b) && s.break_outside_window != OutsideWindow::Deduct {
-            flags.push(BREAK_OUTSIDE_WINDOW);
-        }
+    if outside && s.break_outside_window != OutsideWindow::Deduct {
+        flags.push(BREAK_OUTSIDE_WINDOW);
     }
     let net = (gross - extra_break).max(0);
     let break_minutes = gap_total + extra_break;
@@ -925,6 +985,35 @@ mod tests {
         // SH-06 end date: the 22:00 start is on the day before.
         let by_end = ShiftTimes { night_date_rule: NightDateRule::EndDate, ..night.clone() };
         assert_eq!(bounds(tomorrow, &by_end).0, at(22, 0));
+    }
+
+    #[test]
+    fn bk09_named_breaks() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let nb = |code: &str, paid, minutes, w: Option<(NaiveTime, NaiveTime)>| NamedBreak {
+            id: Uuid::nil(), code: code.into(), name: code.into(), paid, minutes, window_start: w.map(|x| x.0), window_end: w.map(|x| x.1),
+        };
+        // GEN 09–18 with an unpaid 30-minute lunch between 12 and 15, and a paid 15-minute tea any time.
+        let sh = ShiftTimes { breaks: vec![nb("LUN", false, 30, Some((t(12, 0), t(15, 0)))), nb("TEA", true, 15, None)], ..ShiftTimes::default() };
+        let s = AtSettings::default();
+        let run = |ps: &[(u32, u32)]| {
+            let dirs = [Dir::In, Dir::Out];
+            calculate(&day(&sh, &s, ps.iter().enumerate().map(|(i, &(h, m))| p(at(h, m), dirs[i % 2])).collect()))
+        };
+        // 40-minute lunch (10 over, BK-06 deduct) and tea taken: tea is paid back.
+        let r = run(&[(9, 0), (13, 0), (13, 40), (16, 0), (16, 15), (18, 0)]);
+        assert_eq!((r.net_minutes, r.break_minutes), (hm(8, 20), 40));
+        assert!(r.rules.iter().any(|x| x.0 == "BK-06"));
+        // No break punched: the unpaid lunch is deducted (fixed auto-deduct), the paid tea is not.
+        let r = run(&[(9, 0), (18, 0)]);
+        assert_eq!((r.net_minutes, r.break_minutes), (hm(8, 30), 30));
+        // Lunch taken at 16:00, outside its window, after tea at 10:00: flagged, and the lunch counts as not taken.
+        let r = run(&[(9, 0), (10, 0), (10, 15), (16, 0), (16, 30), (18, 0)]);
+        assert!(r.flags.contains(&BREAK_OUTSIDE_WINDOW));
+        assert_eq!(r.net_minutes, hm(8, 15) + 15 - 30);
+        // Unit: the fit itself.
+        let gaps = [(at(13, 0), at(13, 40))];
+        assert_eq!(match_named(&gaps, &sh.breaks, at(9, 0)), NamedFit { paid: 0, excess: 10, unpunched_unpaid: 0, outside: false });
     }
 
     #[test]

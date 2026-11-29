@@ -53,7 +53,7 @@ export default function PolicySetDetail() {
       <ErrorBox error={versions.error ?? (ask ? null : act.error)} />
       <div className="stack">
         <Card title="Versions" pad={false}>
-          <Table
+          <Table fill={false}
             rows={items}
             onRow={(v) => setSel(v.id)}
             cols={[

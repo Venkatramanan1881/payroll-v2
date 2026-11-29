@@ -50,7 +50,7 @@ const TIMES: &str = "CASE WHEN v.id IS NULL THEN NULL ELSE jsonb_build_object('k
     'is_night', v.is_night, 'night_date_rule', v.night_date_rule, 'required_minutes', v.required_minutes,
     'window_before_min', v.window_before_min, 'window_after_min', v.window_after_min, 'flex_earliest', v.flex_earliest,
     'flex_latest', v.flex_latest, 'core_start', v.core_start, 'core_end', v.core_end, 'break_kind', v.break_kind,
-    'break_start', v.break_start, 'break_end', v.break_end, 'half_day_point', v.half_day_point, 'half_day_time', v.half_day_time,
+    'break_start', v.break_start, 'break_end', v.break_end, 'half_day_point', v.half_day_point, 'half_day_time', v.half_day_time, 'half_sessions', v.half_sessions,
     'breaks', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', bt.id, 'code', bt.code, 'name', bt.name, 'paid', bt.paid, 'minutes', bt.minutes,
                  'window_start', bt.window_start, 'window_end', bt.window_end) ORDER BY bt.window_start NULLS LAST, bt.code), '[]')
                FROM app.shift_version_breaks sb JOIN app.break_templates bt ON bt.id = sb.break_template_id WHERE sb.shift_version_id = v.id)) END";
@@ -65,7 +65,7 @@ const VERSION: &str = "LEFT JOIN LATERAL (SELECT * FROM app.shift_versions w WHE
 async fn detect_candidates(tx: &mut Tx, sched: &Sched, date: NaiveDate) -> ApiResult<Vec<(Uuid, ShiftTimes, Value)>> {
     let rows: Vec<(Uuid, Value, Value)> = sqlx::query_as(&format!(
         "SELECT v.id, {TIMES}, {DOC} FROM app.shifts s {VERSION}
-         WHERE v.id IS NOT NULL AND s.state = 'active' AND (s.branch_id IS NULL OR s.branch_id = $4)
+         WHERE v.id IS NOT NULL AND s.state = 'active' AND (cardinality(s.branch_ids) = 0 OR $4 = ANY(s.branch_ids))
            AND (NOT EXISTS (SELECT 1 FROM app.job_version_allowed_shifts a WHERE a.job_version_id = $1)
                 OR EXISTS (SELECT 1 FROM app.job_version_allowed_shifts a WHERE a.job_version_id = $1 AND a.shift_id = s.id))
          ORDER BY s.code"

@@ -3,8 +3,7 @@ import { useState } from "react";
 import { Button, Card, ErrorBox, Field, Modal, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
-import { useBranches } from "@/lib/lookups";
-import { addDays, EmployeePicker } from "../_shared";
+import { addDays } from "../_shared";
 
 type Punch = {
   id: string; employee: { id: string; employee_code: string; full_name: string } | null; source: string; direction: string;
@@ -16,8 +15,7 @@ const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: x.replace(/_/g,
 
 export default function Punches() {
   const can = useCan();
-  const branches = useBranches();
-  const [f, setF] = useState({ from: addDays(today(), -1), to: today(), employee_id: "", branch_id: "", source: "", flag: "", review: "" });
+  const [f, setF] = useState({ from: addDays(today(), -1), to: today() });
   const [cursor, setCursor] = useState<string | undefined>();
   const list = useApi<{ items: Punch[]; next_cursor: string | null }>("/attendance/punches", { ...f, cursor });
   const [adj, setAdj] = useState<Punch | null>(null);
@@ -40,11 +38,6 @@ export default function Punches() {
       <TabTools>
         <Field label="From"><input type="date" value={f.from} onChange={(e) => set("from")(e.target.value)} /></Field>
         <Field label="To"><input type="date" value={f.to} onChange={(e) => set("to")(e.target.value)} /></Field>
-        <Field label="Branch"><Select value={f.branch_id} onChange={set("branch_id")} options={branches.options} placeholder="Any" /></Field>
-        <Field label="Source"><Select value={f.source} onChange={set("source")} options={opts(["device", "app", "web", "import", "manual"])} placeholder="Any" /></Field>
-        <Field label="Flag"><input value={f.flag} placeholder="e.g. outside_fence" onChange={(e) => set("flag")(e.target.value)} /></Field>
-        <Field label="Review"><Select value={f.review} onChange={set("review")} options={opts(["pending", "approved", "rejected"])} placeholder="Any" /></Field>
-        <EmployeePicker value={f.employee_id} onChange={set("employee_id")} />
       </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>

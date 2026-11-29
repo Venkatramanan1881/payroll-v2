@@ -5,7 +5,7 @@
 //! Period-end work (count- and minute-based penalties, LM-24, absconding, same-week compensation) is not here (BR-10).
 
 use crate::policy::*;
-use crate::shifts::{HalfDayPoint, NamedBreak, NightDateRule, ShiftKind, ShiftTimes};
+use crate::shifts::{HalfDayPoint, HalfSession, NamedBreak, NightDateRule, SessionBreak, ShiftKind, ShiftTimes};
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Serialize;
 use uuid::Uuid;
@@ -218,6 +218,9 @@ fn in_shift(start: NaiveDateTime, t: NaiveTime) -> NaiveDateTime {
 
 /// (end of the first half, start of the second half) per SH-11.
 fn halves(sh: &ShiftTimes, (s, e): Span) -> (NaiveDateTime, NaiveDateTime) {
+    if let Some([a, b]) = sh.half_sessions {
+        return (in_shift(s, a.end), in_shift(s, b.start));
+    }
     let mid = s + Duration::minutes(mins(s, e) / 2);
     match sh.half_day_point {
         HalfDayPoint::Middle => (mid, mid),
@@ -434,6 +437,29 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
 
     // Step 7: hours. Permissions and on-duty count as worked (E9, E16).
     let o = &d.overlays;
+    // The half-day session worked: the other half is on leave, or (no leave) the punches cover one whole session only.
+    let half: Option<(usize, HalfSession)> = match (d.shift.and_then(|sh| sh.half_sessions), span) {
+        (Some(h), Some((st, _))) => match o.half_leave {
+            Some(HalfLeave::FirstHalf) => Some((1, h[1])),
+            Some(HalfLeave::SecondHalf) => Some((0, h[0])),
+            None if !missed && !sessions.is_empty() => {
+                let (f, l) = (sessions[0].start, sessions[sessions.len() - 1].end);
+                let at = |t: NaiveTime| in_shift(st, t);
+                let (lg, eg) = (Duration::minutes(s.late_grace_minutes as i64), Duration::minutes(s.early_grace_minutes as i64));
+                // shortcut: "one session only" allows grace either side of the session boundary; widen if HR wants a set tolerance.
+                let g = lg.max(eg);
+                if f <= at(h[0].start) + lg && l >= at(h[0].end) - eg && l <= at(h[1].start) + g {
+                    Some((0, h[0]))
+                } else if f >= at(h[0].end) - g && f <= at(h[1].start) + lg && l >= at(h[1].end) - eg {
+                    Some((1, h[1]))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        },
+        _ => None,
+    };
     let punched: Vec<Span> = sessions.iter().map(|x| (x.start, x.end)).collect();
     let worked = union(punched.iter().chain(&o.on_duty).chain(&o.permissions).copied().collect());
     let gross: i64 = worked.iter().map(|(a, b)| mins(*a, *b)).sum();
@@ -445,6 +471,17 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     let mut early_from_break = 0;
     let named = d.shift.map(|sh| &sh.breaks[..]).unwrap_or(&[]);
     let (excess, outside) = match span {
+        // A half day keeps only its session's break: fixed in its window, flexible anywhere, or none.
+        Some((st, _)) if half.is_some() => {
+            let x = half.expect("checked").1;
+            let allowance = x.break_minutes as i64;
+            extra_break = (allowance - gap_total).max(0);
+            let outside = match (x.break_kind, x.break_start, x.break_end) {
+                (SessionBreak::Fixed, Some(a), Some(b)) => gaps.iter().any(|(p, q)| *p < in_shift(st, a) || *q > in_shift(st, b)),
+                _ => false,
+            };
+            ((gap_total - allowance).max(0), outside)
+        }
         // BK-09: the shift's named breaks replace the policy set's single break.
         Some((st, _)) if !named.is_empty() && shift_break.is_none() => {
             let nb = match_named(&gaps, named, st);
@@ -588,6 +625,12 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
             required_here = required / 2;
         }
         None => {}
+    }
+    if let Some((_, x)) = half {
+        start_ref = Some(in_shift(st, x.start));
+        end_ref = Some(in_shift(st, x.end));
+        required_here = x.required_minutes();
+        out.rules.push(("SH-11", format!("half day {}–{}, {} minutes to work", x.start.format("%H:%M"), x.end.format("%H:%M"), required_here)));
     }
     if let Some(p) = o.permissions.iter().filter(|p| start_ref.is_some_and(|r| p.0 <= r && r < p.1)).map(|p| p.1).max() {
         start_ref = Some(p);
@@ -755,7 +798,7 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         let half_min = required * s.half_day_min_percent as i64 / 100;
         if matches!(basis, StatusBasis::Hours | StatusBasis::Hybrid) && net < full_min - s.shortfall_tolerance_minutes as i64 && status == Status::Present {
             let short = full_min - net;
-            if net < half_min && o.half_leave.is_none() {
+            if net < half_min && half.is_none() && o.half_leave.is_none() {
                 match s.below_half_day {
                     BelowHalf::Absent => status = Status::Absent,
                     BelowHalf::Proportional => {
@@ -785,8 +828,11 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         }
     }
     // Half-day leave: the worked half is the day's half-day (E12); the leave half is not a cut.
-    if o.half_leave.is_some() && status == Status::Present {
+    if (o.half_leave.is_some() || half.is_some()) && status == Status::Present {
         status = Status::HalfDay;
+        if o.half_leave.is_none() {
+            cut = 0.5; // one session worked, no leave: the other half is unpaid
+        }
     } else if status == Status::HalfDay && cut == 0.0 {
         cut = 0.5;
     } else if status == Status::Absent && cut == 0.0 && worked_any {
@@ -1014,6 +1060,39 @@ mod tests {
         // Unit: the fit itself.
         let gaps = [(at(13, 0), at(13, 40))];
         assert_eq!(match_named(&gaps, &sh.breaks, at(9, 0)), NamedFit { paid: 0, excess: 10, unpunched_unpaid: 0, outside: false });
+    }
+
+    #[test]
+    fn sh11_half_day_sessions() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        // 10:00–22:00, 11 h. Session 1 10–16 with a fixed 13:00–13:30 break; session 2 16–22 with a flexible 30 minutes.
+        let s1 = HalfSession { start: t(10, 0), end: t(16, 0), break_kind: SessionBreak::Fixed, break_minutes: 30, break_start: Some(t(13, 0)), break_end: Some(t(13, 30)) };
+        let s2 = HalfSession { start: t(16, 0), end: t(22, 0), break_kind: SessionBreak::Flexible, break_minutes: 30, break_start: None, break_end: None };
+        let sh = ShiftTimes { start_time: t(10, 0), end_time: t(22, 0), required_minutes: 660, half_sessions: Some([s1, s2]), ..ShiftTimes::default() };
+        let s = AtSettings::default();
+        let run = |ps: &[(u32, u32)], leave: Option<HalfLeave>| {
+            let dirs = [Dir::In, Dir::Out];
+            let mut d = day(&sh, &s, ps.iter().enumerate().map(|(i, &(h, m))| p(at(h, m), dirs[i % 2])).collect());
+            d.overlays.half_leave = leave;
+            calculate(&d)
+        };
+        // Second-half leave, session 1 worked with its break: half day, no cut, nothing late or early.
+        let r = run(&[(10, 0), (13, 0), (13, 30), (16, 0)], Some(HalfLeave::SecondHalf));
+        assert_eq!((r.status, r.deduction_days, r.net_minutes, r.late_minutes, r.early_minutes), (Status::HalfDay, 0.0, 330, 0, 0));
+        // First-half leave, in 16:20 with no break punched: late against 16:00, the flexible 30 minutes deducted.
+        let r = run(&[(16, 20), (22, 0)], Some(HalfLeave::FirstHalf));
+        assert_eq!((r.status, r.net_minutes), (Status::HalfDay, 340 - 30));
+        assert!(r.late_minutes > 0);
+        // No leave, 10:00–16:00: one whole session, so a half day (half cut) and no early mark against 22:00.
+        let r = run(&[(10, 0), (16, 0)], None);
+        assert_eq!((r.status, r.deduction_days, r.early_minutes, r.early_mark, r.net_minutes), (Status::HalfDay, 0.5, 0, false, 330));
+        // No leave, 16:00–22:00 with a 45-minute break: half day, not late, 15 minutes over the break.
+        let r = run(&[(16, 0), (19, 0), (19, 45), (22, 0)], None);
+        assert_eq!((r.status, r.deduction_days, r.late_minutes, r.net_minutes), (Status::HalfDay, 0.5, 0, 315));
+        assert!(r.rules.iter().any(|x| x.0 == "BK-06"));
+        // A full day is untouched by the sessions.
+        let r = run(&[(10, 0), (22, 0)], None);
+        assert_eq!(r.status, Status::Present);
     }
 
     #[test]

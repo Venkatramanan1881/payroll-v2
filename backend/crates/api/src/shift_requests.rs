@@ -80,7 +80,7 @@ fn on_list(job: &str, shift: &str) -> String {
 /// The shift is active, usable at the branch, and allowed for the employee.
 async fn may_work(tx: &mut Tx, s: &Sched, shift: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query_scalar(&format!(
-        "SELECT EXISTS (SELECT 1 FROM app.shifts s WHERE s.id = $3 AND s.state = 'active' AND (s.branch_id IS NULL OR s.branch_id = $2) AND {})",
+        "SELECT EXISTS (SELECT 1 FROM app.shifts s WHERE s.id = $3 AND s.state = 'active' AND (cardinality(s.branch_ids) = 0 OR $2 = ANY(s.branch_ids)) AND {})",
         on_list("$1", "$3")
     ))
     .bind(s.job)
@@ -116,7 +116,7 @@ pub async fn my_options(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json
         .unwrap_or(Value::Null);
     let shifts: Value = sqlx::query_scalar(&format!(
         "SELECT coalesce(jsonb_agg({shift_json} ORDER BY s.code), '[]') FROM app.shifts s
-         WHERE s.state = 'active' AND (s.branch_id IS NULL OR s.branch_id = $2) AND s.id IS DISTINCT FROM $3 AND {}",
+         WHERE s.state = 'active' AND (cardinality(s.branch_ids) = 0 OR $2 = ANY(s.branch_ids)) AND s.id IS DISTINCT FROM $3 AND {}",
         on_list("$1", "s.id")
     ))
     .bind(mine.job)

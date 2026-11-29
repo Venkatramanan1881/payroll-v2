@@ -36,6 +36,39 @@ pub enum HalfDayPoint {
     BreakStart,
 }
 
+/// The break inside one half-day session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionBreak {
+    None,
+    /// Taken in a set window (`break_start`–`break_end`).
+    Fixed,
+    /// Up to `break_minutes`, any time in the session.
+    Flexible,
+}
+
+/// One half of the day for half-day leave: its own hours and break.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HalfSession {
+    pub start: NaiveTime,
+    pub end: NaiveTime,
+    pub break_kind: SessionBreak,
+    #[serde(default)]
+    pub break_minutes: u32,
+    #[serde(default)]
+    pub break_start: Option<NaiveTime>,
+    #[serde(default)]
+    pub break_end: Option<NaiveTime>,
+}
+
+impl HalfSession {
+    /// Minutes to work in this session: its length less its break.
+    pub fn required_minutes(&self) -> i64 {
+        after(self.start, self.end) - self.break_minutes as i64
+    }
+}
+
 /// The dated part of a shift (one shift version). Defaults are AC-AT-01.2.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -57,6 +90,8 @@ pub struct ShiftTimes {
     pub break_end: Option<NaiveTime>,
     pub half_day_point: HalfDayPoint,
     pub half_day_time: Option<NaiveTime>,
+    /// [session 1, session 2] for half days; when set they replace `half_day_point`.
+    pub half_sessions: Option<[HalfSession; 2]>,
     /// Named breaks (BK-09); the API sets these from `break_ids`, never from the body.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breaks: Vec<NamedBreak>,
@@ -98,6 +133,7 @@ impl Default for ShiftTimes {
             break_end: None,
             half_day_point: HalfDayPoint::Middle,
             half_day_time: None,
+            half_sessions: None,
             breaks: Vec::new(),
         }
     }
@@ -176,6 +212,33 @@ impl ShiftTimes {
         if self.half_day_point == HalfDayPoint::BreakStart && self.kind != ShiftKind::Split {
             e.push(("half_day_point", "invalid_value", "Break start is only for split shifts".into()));
         }
+        if let Some(hs) = &self.half_sessions {
+            if self.kind != ShiftKind::Fixed {
+                e.push(("half_sessions", "invalid_value", "Half-day sessions are for fixed shifts; a split shift's halves are its two parts".into()));
+            }
+            let len = after(self.start_time, self.end_time);
+            let at = |x: NaiveTime| if x == self.end_time { len } else { after(self.start_time, x) };
+            let [a, b] = hs;
+            if !(at(a.start) < at(a.end) && at(a.end) <= at(b.start) && at(b.start) < at(b.end) && at(b.end) <= len) {
+                e.push(("half_sessions", "invalid_value", "The first half must end before the second half starts, both inside the shift".into()));
+            }
+            for (i, x) in hs.iter().enumerate() {
+                let f = if i == 0 { "half_sessions[0]" } else { "half_sessions[1]" };
+                let span = after(x.start, x.end);
+                let ok = match (x.break_kind, x.break_start, x.break_end) {
+                    (SessionBreak::None, None, None) => x.break_minutes == 0,
+                    (SessionBreak::Flexible, None, None) => x.break_minutes > 0 && (x.break_minutes as i64) < span,
+                    (SessionBreak::Fixed, Some(bs), Some(be)) => {
+                        let (o1, o2) = (after(x.start, bs), after(x.start, be));
+                        0 <= o1 && o1 < o2 && o2 <= span && o2 - o1 == x.break_minutes as i64 && (x.break_minutes as i64) < span
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    e.push((f, "invalid_value", "No break: no minutes. Flexible: minutes shorter than the session. Fixed: a start and end inside the session".into()));
+                }
+            }
+        }
         e
     }
 }
@@ -247,6 +310,31 @@ mod tests {
         assert!(night.check().is_empty());
         let fixed_with_break = ShiftTimes { break_kind: Some(BreakKind::Fixed), ..Default::default() };
         assert_eq!(codes(&fixed_with_break), ["invalid_value"]);
+    }
+
+    #[test]
+    fn half_sessions_sit_in_order_inside_the_shift() {
+        let ses = |a: (u32, u32), b: (u32, u32), k: SessionBreak, m: u32, w: Option<((u32, u32), (u32, u32))>| HalfSession {
+            start: t(a.0, a.1), end: t(b.0, b.1), break_kind: k, break_minutes: m,
+            break_start: w.map(|w| t(w.0 .0, w.0 .1)), break_end: w.map(|w| t(w.1 .0, w.1 .1)),
+        };
+        let base = ShiftTimes { start_time: t(10, 0), end_time: t(22, 0), required_minutes: 660, ..Default::default() };
+        let ok = ShiftTimes { half_sessions: Some([ses((10, 0), (16, 0), SessionBreak::Fixed, 30, Some(((13, 0), (13, 30)))), ses((16, 0), (22, 0), SessionBreak::Flexible, 30, None)]), ..base.clone() };
+        assert!(ok.check().is_empty());
+        assert_eq!(ok.half_sessions.unwrap()[0].required_minutes(), 330);
+        // Uneven, no break in the first: 10–15 and 15–22.
+        let uneven = ShiftTimes { half_sessions: Some([ses((10, 0), (15, 0), SessionBreak::None, 0, None), ses((15, 0), (22, 0), SessionBreak::Flexible, 60, None)]), ..base.clone() };
+        assert!(uneven.check().is_empty());
+        let overlap = ShiftTimes { half_sessions: Some([ses((10, 0), (17, 0), SessionBreak::None, 0, None), ses((16, 0), (22, 0), SessionBreak::None, 0, None)]), ..base.clone() };
+        assert_eq!(codes(&overlap), ["invalid_value"]);
+        let bad_break = ShiftTimes { half_sessions: Some([ses((10, 0), (16, 0), SessionBreak::Fixed, 45, Some(((13, 0), (13, 30)))), ses((16, 0), (22, 0), SessionBreak::None, 0, None)]), ..base.clone() };
+        assert_eq!(codes(&bad_break), ["invalid_value"]);
+        // Overnight: 22:00–07:00 split at 02:30.
+        let night = ShiftTimes { start_time: t(22, 0), end_time: t(7, 0), is_night: true, half_sessions: Some([ses((22, 0), (2, 30), SessionBreak::Flexible, 30, None), ses((2, 30), (7, 0), SessionBreak::None, 0, None)]), ..Default::default() };
+        assert!(night.check().is_empty());
+        let s: ShiftTimes = serde_json::from_value(serde_json::json!({ "start_time": "10:00", "end_time": "22:00",
+            "half_sessions": [{ "start": "10:00", "end": "16:00", "break_kind": "none" }, { "start": "16:00", "end": "22:00", "break_kind": "flexible", "break_minutes": 30 }] })).unwrap();
+        assert!(s.check().is_empty());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, Modal, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, Modal, PageHead, Pill, ReasonDialog, Select, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi, useCan } from "@/lib/hooks";
 
@@ -12,8 +12,7 @@ const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 export default function CustomFields() {
   const can = useCan();
   const manage = can("employee.custom_fields.manage");
-  const [state, setState] = useState("active");
-  const list = useApi<{ items: Def[] }>("/org/custom-fields", { state });
+  const list = useApi<{ items: Def[] }>("/org/custom-fields");
   const [edit, setEdit] = useState<Def | "new" | null>(null);
   const [f, setF] = useState({ label: "", field_type: "text", options: "", is_mandatory: false, inactive: [] as string[] });
   const [off, setOff] = useState<Def | null>(null);
@@ -56,9 +55,6 @@ export default function CustomFields() {
       <PageHead title="Custom fields">
         {manage && <Button kind="main" icon="add" onClick={() => open("new")}>New field</Button>}
       </PageHead>
-      <TabTools>
-        <Select value={state} onChange={setState} options={[{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]} />
-      </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>
         <Table
@@ -69,7 +65,7 @@ export default function CustomFields() {
             { h: "Type", c: (d) => d.field_type.replace(/_/g, " ") },
             { h: "Options", c: (d) => (d.options ?? []).map((o) => ((d.inactive_options ?? []).includes(o) ? `${o} (off)` : o)).join(", ") || <span className="muted">—</span> },
             { h: "Mandatory", c: (d) => (d.is_mandatory ? "Yes" : "No") },
-            { h: "State", c: (d) => <Pill value={d.state} /> },
+            { h: "State", c: (d) => <Pill value={d.state} />, filter: ["active"] },
             {
               h: "",
               right: true,

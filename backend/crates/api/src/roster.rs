@@ -135,7 +135,7 @@ pub(crate) struct Outcome {
 pub(crate) async fn apply_entries(ctx: &mut Ctx, em: &EmSettings, entries: Vec<Entry>, source: &str) -> ApiResult<Outcome> {
     let mut out = Outcome::default();
     let mut editable: HashMap<Uuid, bool> = HashMap::new();
-    let mut shifts: HashMap<Uuid, Option<(String, Option<Uuid>)>> = HashMap::new();
+    let mut shifts: HashMap<Uuid, Option<(String, Vec<Uuid>)>> = HashMap::new();
     let mut changed: BTreeMap<Uuid, Vec<Value>> = BTreeMap::new();
     for en in entries {
         let fail = |code: &str| json!({ "employee_id": en.employee_id, "work_date": en.work_date, "code": code });
@@ -172,7 +172,7 @@ pub(crate) async fn apply_entries(ctx: &mut Ctx, em: &EmSettings, entries: Vec<E
         }
         if let Some(s) = en.shift_id {
             if let std::collections::hash_map::Entry::Vacant(slot) = shifts.entry(s) {
-                let row: Option<(String, Option<Uuid>)> = sqlx::query_as("SELECT state::text, branch_id FROM app.shifts WHERE id = $1")
+                let row: Option<(String, Vec<Uuid>)> = sqlx::query_as("SELECT state::text, branch_ids FROM app.shifts WHERE id = $1")
                     .bind(s)
                     .fetch_optional(&mut *ctx.tx)
                     .await?;
@@ -187,7 +187,7 @@ pub(crate) async fn apply_entries(ctx: &mut Ctx, em: &EmSettings, entries: Vec<E
                     out.failed.push(fail("shift_inactive"));
                     continue;
                 }
-                Some((_, Some(b))) if *b != master => {
+                Some((_, bs)) if !bs.is_empty() && !bs.contains(&master) => {
                     out.failed.push(fail("shift_not_allowed_at_branch"));
                     continue;
                 }

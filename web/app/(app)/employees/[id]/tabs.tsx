@@ -155,7 +155,7 @@ export function JobTab({ e, reload }: P) {
         )}
       </Card>
       <Card title="Scheduled changes" pad={false}>
-        <Table
+        <Table fill={false}
           rows={hist.data ? scheduled : null}
           empty="No scheduled changes."
           cols={[
@@ -188,7 +188,7 @@ export function HistoryTab({ e }: P) {
     <div className="stack">
       <ErrorBox error={h.error} />
       <Card title="Job versions" pad={false}>
-        <Table
+        <Table fill={false}
           rows={h.data?.job_versions}
           cols={[
             { h: "From", c: (v: any) => fmtDate(v.valid_from) },
@@ -201,10 +201,10 @@ export function HistoryTab({ e }: P) {
         />
       </Card>
       <Card title="Status" pad={false}>
-        <Table rows={h.data?.status} cols={[{ h: "Status", c: (s: any) => <Pill value={s.status} /> }, { h: "From", c: (s: any) => fmtDate(s.effective_from) }, { h: "Superseded", c: (s: any) => fmtTime(s.superseded_at) }]} />
+        <Table fill={false} rows={h.data?.status} cols={[{ h: "Status", c: (s: any) => <Pill value={s.status} /> }, { h: "From", c: (s: any) => fmtDate(s.effective_from) }, { h: "Superseded", c: (s: any) => fmtTime(s.superseded_at) }]} />
       </Card>
       <Card title="Employment periods" pad={false}>
-        <Table
+        <Table fill={false}
           rows={h.data?.periods}
           cols={[
             { h: "Joined", c: (p: any) => fmtDate(p.joining_date) },
@@ -215,7 +215,7 @@ export function HistoryTab({ e }: P) {
         />
       </Card>
       <Card title="Personal detail changes" pad={false}>
-        <Table rows={h.data?.personal_changes} empty="No changes." cols={[{ h: "Field", c: (c: any) => c.field }, { h: "Old", c: (c: any) => val(c.old) }, { h: "New", c: (c: any) => val(c.new) }, { h: "By", c: (c: any) => c.by }, { h: "When", c: (c: any) => fmtTime(c.at) }]} />
+        <Table fill={false} rows={h.data?.personal_changes} empty="No changes." cols={[{ h: "Field", c: (c: any) => c.field }, { h: "Old", c: (c: any) => val(c.old) }, { h: "New", c: (c: any) => val(c.new) }, { h: "By", c: (c: any) => c.by }, { h: "When", c: (c: any) => fmtTime(c.at) }]} />
       </Card>
     </div>
   );
@@ -274,7 +274,7 @@ export function StatusTab({ e, reload }: P) {
       )}
       <Card title="Requests" pad={false}>
         <ErrorBox error={reqs.error} />
-        <Table
+        <Table fill={false}
           rows={reqs.data?.items}
           empty="No status requests."
           cols={[
@@ -324,7 +324,7 @@ export function PortalTab({ e, reload }: P) {
       )}
       {e.can?.issue_pin && (
         <Card title="Signed-in devices" pad={false} actions={can("attendance.device_binding.reset") && <Button onClick={() => setAsk("binding")}>Reset phone binding</Button>}>
-          <Table rows={devices.data} empty="No devices yet." cols={[{ h: "Platform", c: (d: any) => d.platform }, { h: "First seen", c: (d: any) => fmtTime(d.first_seen_at) }, { h: "Last seen", c: (d: any) => fmtTime(d.last_seen_at) }]} />
+          <Table fill={false} rows={devices.data} empty="No devices yet." cols={[{ h: "Platform", c: (d: any) => d.platform }, { h: "First seen", c: (d: any) => fmtTime(d.first_seen_at) }, { h: "Last seen", c: (d: any) => fmtTime(d.last_seen_at) }]} />
         </Card>
       )}
       {!e.can?.issue_pin && can("attendance.device_binding.reset") && (

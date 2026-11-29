@@ -23,7 +23,7 @@ const SHIFT: Kind = Kind { table: "shifts", target: "shift", manage: MANAGE, cod
 
 /// Time columns of a shift version, in `ShiftTimes` order.
 const TIMES: &str = "kind, start_time, end_time, is_night, night_date_rule, required_minutes, window_before_min, window_after_min,
-    flex_earliest, flex_latest, core_start, core_end, break_kind, break_start, break_end, half_day_point, half_day_time";
+    flex_earliest, flex_latest, core_start, core_end, break_kind, break_start, break_end, half_day_point, half_day_time, half_sessions";
 
 /// The named breaks of shift version `v` (BK-09), in window order.
 const BREAKS: &str = "(SELECT coalesce(jsonb_agg(jsonb_build_object('id', bt.id, 'code', bt.code, 'name', bt.name, 'paid', bt.paid,
@@ -47,7 +47,7 @@ fn version_sql(today: NaiveDate) -> String {
 /// A shift with the version in force on `as_of` (None if it has none yet).
 fn shift_sql(today: NaiveDate) -> String {
     format!(
-        "jsonb_build_object('id', s.id, 'code', s.code, 'name', s.name, 'branch_id', s.branch_id, 'state', s.state, 'version', s.row_version,
+        "jsonb_build_object('id', s.id, 'code', s.code, 'name', s.name, 'branch_ids', s.branch_ids, 'state', s.state, 'version', s.row_version,
            'current', (SELECT {v} FROM app.shift_versions v WHERE v.shift_id = s.id AND v.state = 'approved' AND v.valid_from <= $1
                        ORDER BY v.valid_from DESC LIMIT 1))",
         v = version_sql(today)
@@ -105,6 +105,28 @@ async fn load_breaks(tx: &mut Tx, own: &Map<String, Value>, times: &mut ShiftTim
     Ok(())
 }
 
+/// `branch_ids`: active branches, no repeats; missing, null or [] = every branch.
+async fn branch_list(tx: &mut Tx, v: Option<&Value>, errs: &mut Vec<FieldError>) -> ApiResult<Vec<Uuid>> {
+    let ids: Vec<Uuid> = match v {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(ids) => ids,
+            Err(_) => {
+                errs.push(FieldError::new("branch_ids", "invalid_value", "A list of branch ids"));
+                return Ok(Vec::new());
+            }
+        },
+    };
+    let mut out: Vec<Uuid> = Vec::new();
+    for id in ids {
+        if !out.contains(&id) {
+            check_item(tx, "branches", Some(id), "branch_ids", errs).await?;
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
 fn date_of(own: &Map<String, Value>, key: &str, errs: &mut Vec<FieldError>) -> Option<NaiveDate> {
     match own.get(key).and_then(Value::as_str).map(str::parse::<NaiveDate>) {
         Some(Ok(d)) => Some(d),
@@ -123,9 +145,13 @@ fn date_of(own: &Map<String, Value>, key: &str, errs: &mut Vec<FieldError>) -> O
 /// same date is superseded. Dates in a locked period are refused (BR-AT-18).
 // shortcut: shift versions ignore AC-04 (policy sets honour it since S3) and are approved at once; add
 // draft → submit → approve / reject (§1.6) as in policies.rs when shift maker-checker is wanted.
-async fn add_version(ctx: &mut Ctx, shift: Uuid, branch: Option<Uuid>, from: NaiveDate, times: &ShiftTimes) -> ApiResult<Uuid> {
-    if let Some(lock) = locked_from(&mut ctx.tx, branch, from).await? {
-        return Err(date_locked(lock, from));
+async fn add_version(ctx: &mut Ctx, shift: Uuid, branches: &[Uuid], from: NaiveDate, times: &ShiftTimes) -> ApiResult<Uuid> {
+    // No branches = every branch: any lock counts.
+    let scope: Vec<Option<Uuid>> = if branches.is_empty() { vec![None] } else { branches.iter().copied().map(Some).collect() };
+    for b in scope {
+        if let Some(lock) = locked_from(&mut ctx.tx, b, from).await? {
+            return Err(date_locked(lock, from));
+        }
     }
     sqlx::query("UPDATE app.shift_versions SET state = 'superseded', superseded_at = now() WHERE shift_id = $1 AND valid_from = $2 AND state = 'approved'")
         .bind(shift)
@@ -171,7 +197,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
     }
     let items: Value = sqlx::query_scalar(&format!(
         "SELECT coalesce(jsonb_agg({} ORDER BY lower(s.code)), '[]') FROM app.shifts s
-         WHERE ($2::text IS NULL OR s.state::text = $2) AND ($3::uuid IS NULL OR s.branch_id IS NULL OR s.branch_id = $3)",
+         WHERE ($2::text IS NULL OR s.state::text = $2) AND ($3::uuid IS NULL OR cardinality(s.branch_ids) = 0 OR $3 = ANY(s.branch_ids))",
         shift_sql(today())
     ))
     .bind(as_of)
@@ -190,7 +216,7 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
     if let Some((s, b)) = ctx.idempotency_begin(&headers, "POST /v1/attendance/shifts", &raw).await? {
         return Ok(employee_response(StatusCode::from_u16(s).unwrap_or(StatusCode::OK), b));
     }
-    let (own, mut times) = split_times(raw, &["code", "name", "branch_id", "valid_from", "break_ids"])?;
+    let (own, mut times) = split_times(raw, &["code", "name", "branch_ids", "valid_from", "break_ids"])?;
     let mut errs = Vec::new();
     let text = |k: &str, errs: &mut Vec<FieldError>| match own.get(k).and_then(Value::as_str).map(str::trim) {
         Some(s) if !s.is_empty() => Some(s.to_string()),
@@ -201,27 +227,20 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
     };
     let (code, name) = (text("code", &mut errs), text("name", &mut errs));
     let from = date_of(&own, "valid_from", &mut errs);
-    let branch: Option<Uuid> = match own.get("branch_id") {
-        None | Some(Value::Null) => None,
-        Some(v) => v.as_str().and_then(|s| s.parse().ok()).or_else(|| {
-            errs.push(FieldError::new("branch_id", "invalid_value", "Not an id"));
-            None
-        }),
-    };
-    check_item(&mut ctx.tx, "branches", branch, "branch_id", &mut errs).await?;
+    let branches = branch_list(&mut ctx.tx, own.get("branch_ids"), &mut errs).await?;
     load_breaks(&mut ctx.tx, &own, &mut times, &mut errs).await?;
     errs.extend(times.check().into_iter().map(|(f, c, m)| FieldError::new(f, c, m)));
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }
-    let id: Uuid = sqlx::query_scalar("INSERT INTO app.shifts (org_id, code, name, branch_id) VALUES ($1, $2, $3, $4) RETURNING id")
+    let id: Uuid = sqlx::query_scalar("INSERT INTO app.shifts (org_id, code, name, branch_ids) VALUES ($1, $2, $3, $4) RETURNING id")
         .bind(ctx.org_id)
         .bind(code)
         .bind(name)
-        .bind(branch)
+        .bind(&branches)
         .fetch_one(&mut *ctx.tx)
         .await?;
-    add_version(&mut ctx, id, branch, from.unwrap(), &times).await?;
+    add_version(&mut ctx, id, &branches, from.unwrap(), &times).await?;
     let doc = shift_doc(&mut ctx.tx, id).await?;
     ctx.audit(MANAGE, "shift", id, None, Some(json!({ "shift": doc, "valid_from": from })), None).await?;
     ctx.idempotency_finish(&headers, 201, &doc).await?;
@@ -236,7 +255,7 @@ pub async fn patch(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(
     ctx.scope(MANAGE)?;
     let expected = if_match(&headers)?;
     let Value::Object(m) = raw else { return Err(bad_param("body", "Send a JSON object").into()) };
-    if let Some(k) = m.keys().find(|k| *k != "name" && *k != "branch_id") {
+    if let Some(k) = m.keys().find(|k| *k != "name" && *k != "branch_ids") {
         return Err(AppError::unprocessable("unknown_field", "Request not valid", format!("unknown field `{k}`")).into());
     }
     let mut errs = Vec::new();
@@ -248,21 +267,11 @@ pub async fn patch(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(
             None
         }
     };
-    // Missing = unchanged; null = usable at every branch.
-    let branch: Option<Option<Uuid>> = match m.get("branch_id") {
+    // Missing = unchanged; [] = usable at every branch.
+    let branches: Option<Vec<Uuid>> = match m.get("branch_ids") {
         None => None,
-        Some(Value::Null) => Some(None),
-        Some(v) => match v.as_str().and_then(|s| s.parse().ok()) {
-            Some(b) => Some(Some(b)),
-            None => {
-                errs.push(FieldError::new("branch_id", "invalid_value", "Not an id"));
-                None
-            }
-        },
+        v => Some(branch_list(&mut ctx.tx, v, &mut errs).await?),
     };
-    if let Some(b) = branch {
-        check_item(&mut ctx.tx, "branches", b, "branch_id", &mut errs).await?;
-    }
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }
@@ -272,17 +281,16 @@ pub async fn patch(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(
         return Err(crate::ctx::stale(v));
     }
     sqlx::query(
-        "UPDATE app.shifts SET name = coalesce($2, name), branch_id = CASE WHEN $3 THEN $4 ELSE branch_id END,
+        "UPDATE app.shifts SET name = coalesce($2, name), branch_ids = coalesce($3, branch_ids),
                 row_version = row_version + 1, updated_at = now() WHERE id = $1",
     )
     .bind(id)
     .bind(&name)
-    .bind(branch.is_some())
-    .bind(branch.flatten())
+    .bind(&branches)
     .execute(&mut *ctx.tx)
     .await?;
     let new = shift_doc(&mut ctx.tx, id).await?;
-    let pick = |d: &Value| json!({ "name": d["name"], "branch_id": d["branch_id"] });
+    let pick = |d: &Value| json!({ "name": d["name"], "branch_ids": d["branch_ids"] });
     ctx.audit(MANAGE, "shift", id, Some(pick(&old)), Some(pick(&new)), None).await?;
     ctx.commit().await?;
     Ok(employee_response(StatusCode::OK, new))
@@ -321,8 +329,8 @@ pub async fn version_create(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderM
     shift_errors(&times)?;
     let shift = shift_doc(&mut ctx.tx, id).await?;
     sqlx::query("SELECT 1 FROM app.shifts WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *ctx.tx).await?;
-    let branch = shift["branch_id"].as_str().and_then(|s| s.parse().ok());
-    let vid = add_version(&mut ctx, id, branch, from.unwrap(), &times).await?;
+    let branches: Vec<Uuid> = serde_json::from_value(shift["branch_ids"].clone()).unwrap_or_default();
+    let vid = add_version(&mut ctx, id, &branches, from.unwrap(), &times).await?;
     let reason = own.get("reason").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty());
     let doc: Value = sqlx::query_scalar(&format!("SELECT {} FROM app.shift_versions v WHERE v.id = $1", version_sql(today())))
         .bind(vid)
@@ -416,13 +424,13 @@ pub async fn employee_shifts(mut ctx: Ctx, Path(id): Path<Uuid>, headers: Header
     let changes: Map<String, Value> = json!({ "default_shift_id": req.default_shift_id, "allowed_shift_ids": allowed }).as_object().unwrap().clone();
     // A branch's own shift can't be used at another master branch.
     let ids: Vec<Uuid> = allowed.iter().copied().chain(req.default_shift_id).collect();
-    let owners: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT id, branch_id FROM app.shifts WHERE id = ANY($1) AND branch_id IS NOT NULL")
+    let owners: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as("SELECT id, branch_ids FROM app.shifts WHERE id = ANY($1) AND cardinality(branch_ids) > 0")
         .bind(&ids)
         .fetch_all(&mut *ctx.tx)
         .await?;
     let check = |content: &Map<String, Value>| {
         let master = content.get("master_branch_id").and_then(Value::as_str).and_then(|s| s.parse::<Uuid>().ok());
-        if owners.iter().any(|(_, b)| Some(*b) != master) {
+        if owners.iter().any(|(_, bs)| !master.is_some_and(|m| bs.contains(&m))) {
             return Err(AppError::validation(vec![FieldError::new("default_shift_id", "shift_not_allowed_at_branch", "A chosen shift belongs to another branch")]).into());
         }
         Ok(())

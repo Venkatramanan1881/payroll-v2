@@ -54,7 +54,7 @@ export default function Dashboard() {
             })}
           </div>
           <Card title="Today by branch" pad={false}>
-            <Table
+            <Table fill={false}
               rows={d?.branches}
               empty="No attendance calculated for today yet."
               cols={[

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Select, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi } from "@/lib/hooks";
 import { useBranches, useList } from "@/lib/lookups";
@@ -21,9 +21,7 @@ export default function PolicyAssignments() {
     category: useList("categories").options,
     employee_type: useList("employee-types").options,
   };
-  const [setId, setSetId] = useState("");
-  const [level, setLevel] = useState("");
-  const list = useApi<{ items: Assignment[] }>("/attendance/policy-assignments", { policy_set_id: setId, level });
+  const list = useApi<{ items: Assignment[] }>("/attendance/policy-assignments");
   const [creating, setCreating] = useState(false);
   const [ending, setEnding] = useState<Assignment | null>(null);
   const setOpts = (sets.data?.items ?? []).map((s) => ({ value: s.id, label: s.name }));
@@ -33,10 +31,6 @@ export default function PolicyAssignments() {
       <PageHead title="Policy assignments">
         <Button kind="main" icon="add" onClick={() => setCreating(true)}>Assign</Button>
       </PageHead>
-      <TabTools>
-        <Field label="Policy set"><Select value={setId} onChange={setSetId} options={setOpts} placeholder="Any" /></Field>
-        <Field label="Level"><Select value={level} onChange={setLevel} options={LEVELS} placeholder="Any" /></Field>
-      </TabTools>
       <ErrorBox error={list.error ?? sets.error} />
       <Card pad={false}>
         <Table

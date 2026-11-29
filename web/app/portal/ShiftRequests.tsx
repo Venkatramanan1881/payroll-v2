@@ -38,7 +38,7 @@ export function MyShiftRequests({ me }: { me?: string }) {
   return (
     <Card title="Shift requests" actions={<Button icon="swap_horiz" onClick={() => setAsking(true)}>Ask for a change</Button>} pad={false}>
       <ErrorBox error={list.error} />
-      <Table
+      <Table fill={false}
         search={false}
         rows={list.data?.items}
         empty="No shift requests yet."

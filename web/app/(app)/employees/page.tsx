@@ -2,20 +2,18 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button, Card, Code, ErrorBox, Icon, PageHead, Pill, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, Code, ErrorBox, Icon, PageHead, Pill, Table, TabTools } from "@/components/ui";
 import { api, ApiError, cache } from "@/lib/api";
 import { useCan } from "@/lib/hooks";
-import { useBranches, useList } from "@/lib/lookups";
-import { named, statusOpts } from "./parts";
+import { named } from "./parts";
 
 type Row = { id: string; employee_code: string; full_name: string; mobile: string; status: string; master_branch: any; department: any; designation: any; payroll_group: any; portal_access: string };
 
 export default function Employees() {
   const router = useRouter();
   const can = useCan();
-  const branches = useBranches();
-  const depts = useList("departments");
-  const [f, setF] = useState({ q: "", branch_id: "", department_id: "", status: "" });
+  // shortcut: branch/department/status are column filters over the loaded rows; use Load more (or search) for the rest.
+  const [f, setF] = useState({ q: "" });
   // First page per filter is cached, so coming back shows the list at once while it refreshes.
   const first = (q: typeof f) => cache.get("employees:" + JSON.stringify(q)) as { items: Row[]; next_cursor: string | null } | undefined;
   const [rows, setRows] = useState<Row[] | null>(() => first(f)?.items ?? null);
@@ -54,9 +52,6 @@ export default function Employees() {
           <Icon name="search" />
           <input aria-label="Search" placeholder="Search name, code or mobile" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
         </div>
-        <Select value={f.branch_id} onChange={(v) => setF({ ...f, branch_id: v })} options={branches.options} placeholder="All branches" />
-        <Select value={f.department_id} onChange={(v) => setF({ ...f, department_id: v })} options={depts.options} placeholder="All departments" />
-        <Select value={f.status} onChange={(v) => setF({ ...f, status: v })} options={statusOpts} placeholder="Any status" />
       </TabTools>
       <ErrorBox error={error} />
       <Card pad={false}>

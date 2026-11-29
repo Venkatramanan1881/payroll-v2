@@ -1,14 +1,13 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
 
 type Pick = { id: string; employee_id: string; state: string; version: number; created_at: string; decision_reason: string | null; holiday: { id: string; date: string; name: string } };
 
 export default function OptionalHolidayPicks() {
-  const [state, setState] = useState("pending");
-  const list = useApi<{ items: Pick[] }>("/attendance/optional-holiday-picks", { state });
+  const list = useApi<{ items: Pick[] }>("/attendance/optional-holiday-picks");
   const act = useAction();
   const [rejecting, setRejecting] = useState<Pick | null>(null);
   const decide = (p: Pick, to: "approve" | "reject", reason?: string) =>
@@ -21,9 +20,6 @@ export default function OptionalHolidayPicks() {
   return (
     <>
       <PageHead title="Optional holiday picks" />
-      <TabTools>
-        <Select value={state} onChange={setState} options={["pending", "approved", "rejected", "withdrawn", "cancelled"].map((s) => ({ value: s, label: s }))} placeholder="Any state" />
-      </TabTools>
       <ErrorBox error={list.error ?? (rejecting ? null : act.error)} />
       <Card pad={false}>
         <Table
@@ -34,7 +30,7 @@ export default function OptionalHolidayPicks() {
             { h: "Employee", c: (p) => <code>{p.employee_id.slice(0, 8)}</code> },
             { h: "Holiday", c: (p) => `${p.holiday.name} · ${fmtDate(p.holiday.date)}` },
             { h: "Raised", c: (p) => fmtTime(p.created_at) },
-            { h: "State", c: (p) => <Pill value={p.state} /> },
+            { h: "State", c: (p) => <Pill value={p.state} />, filter: ["pending"] },
             {
               h: "",
               right: true,

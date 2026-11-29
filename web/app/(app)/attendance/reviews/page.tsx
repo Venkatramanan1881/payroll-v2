@@ -1,9 +1,8 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtTime, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, fmtTime, PageHead, Pill, ReasonDialog, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
-import { useBranches } from "@/lib/lookups";
 
 type Review = {
   id: string; state: string; flags: string[]; opened_at: string; version: number; decision_reason: string | null;
@@ -11,10 +10,7 @@ type Review = {
 };
 
 export default function PunchReviews() {
-  const branches = useBranches();
-  const [state, setState] = useState("pending");
-  const [branch, setBranch] = useState("");
-  const list = useApi<{ items: Review[] }>("/attendance/punch-reviews", { state, branch_id: branch });
+  const list = useApi<{ items: Review[] }>("/attendance/punch-reviews");
   const act = useAction();
   const [rejecting, setRejecting] = useState<Review | null>(null);
   const decide = (r: Review, to: "approve" | "reject", reason?: string) =>
@@ -27,10 +23,6 @@ export default function PunchReviews() {
   return (
     <>
       <PageHead title="Punch reviews" />
-      <TabTools>
-        <Field label="State"><Select value={state} onChange={setState} options={["pending", "approved", "rejected"].map((s) => ({ value: s, label: s }))} placeholder="Any" /></Field>
-        <Field label="Branch"><Select value={branch} onChange={setBranch} options={branches.options} placeholder="Any" /></Field>
-      </TabTools>
       <ErrorBox error={list.error ?? (rejecting ? null : act.error)} />
       <Card pad={false}>
         <Table
@@ -42,7 +34,7 @@ export default function PunchReviews() {
             { h: "Flags", c: (r) => r.flags.map((f) => <Pill key={f} value={f} />) },
             { h: "Distance", c: (r) => (r.punch.location?.fence_distance_m != null ? `${Math.round(r.punch.location.fence_distance_m)} m` : "—") },
             { h: "Opened", c: (r) => fmtTime(r.opened_at) },
-            { h: "State", c: (r) => <Pill value={r.state} /> },
+            { h: "State", c: (r) => <Pill value={r.state} />, filter: ["pending"] },
             {
               h: "",
               right: true,

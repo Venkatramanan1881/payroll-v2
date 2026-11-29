@@ -1,6 +1,6 @@
 "use client";
 import { ReactNode, useState } from "react";
-import { Button, Card, Code, ErrorBox, Field, Icon, Modal, PhoneInput, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, Code, ErrorBox, Field, Modal, PhoneInput, Pill, ReasonDialog, Table, TabTools } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi, useCan } from "@/lib/hooks";
 
@@ -32,9 +32,7 @@ export function ItemsPage({
   onStateResult?: (doc: any) => void;
 }) {
   const can = useCan();
-  const [state, setState] = useState("active");
-  const [q, setQ] = useState("");
-  const list = useApi<{ items: Item[] }>(path, { state, q });
+  const list = useApi<{ items: Item[] }>(path);
   const [edit, setEdit] = useState<Item | "new" | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
   const [toggle, setToggle] = useState<Item | null>(null);
@@ -74,13 +72,6 @@ export function ItemsPage({
 
   return (
     <>
-      <TabTools>
-        <div className="search with-icon">
-          <Icon name="search" />
-          <input aria-label="Search" placeholder="Search code or name" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <Select value={state} onChange={setState} options={[{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]} />
-      </TabTools>
       {can(manage) && (
         <TabTools to="head-actions" className="row">
           <Button kind="main" icon="add" onClick={() => open("new")}>
@@ -91,14 +82,13 @@ export function ItemsPage({
       <ErrorBox error={list.error} />
       <Card pad={false}>
         <Table
-          search={false}
           rows={list.data?.items}
-          empty={`No ${state} ${noun}s.`}
+          empty={`No ${noun}s yet.`}
           cols={[
             { h: codeLabel, c: (i) => <Code>{i[codeKey]}</Code> },
             { h: "Name", c: (i) => i.name },
             ...extra.map((e) => ({ h: e.label, c: (i: Item) => i[e.key] ?? <span className="muted">—</span> })),
-            { h: "State", c: (i) => <Pill value={i.state} /> },
+            { h: "State", c: (i) => <Pill value={i.state} />, filter: ["active"] },
             {
               h: "",
               right: true,

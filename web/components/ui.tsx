@@ -1,10 +1,8 @@
 "use client";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ApiError } from "@/lib/api";
-import { useCan } from "@/lib/hooks";
 import { locate } from "@/lib/nav";
 
 export const Icon = ({ name, fill, size }: { name: string; fill?: boolean; size?: number }) => (
@@ -14,6 +12,19 @@ export const Icon = ({ name, fill, size }: { name: string; fill?: boolean; size?
 );
 
 export function PageHead({ title, sub, children }: { title: string; sub?: string; children?: ReactNode }) {
+  const path = usePathname();
+  // A page in the top-bar menu is named there: no visible title, and its buttons share one row with filters and table tools.
+  // Detail pages (a policy set, an employee) and the portal keep their title.
+  if (locate(path)?.page.href === path)
+    return (
+      <>
+        <h1 className="sr-only">{title}</h1>
+        <div className={`tab-row merged${path.startsWith("/attendance") ? " split" : ""}`}>
+          <div id="tab-tools" className="tab-tools" />
+          <div id="head-actions" className="row head-actions">{children}</div>
+        </div>
+      </>
+    );
   return (
     <>
       <div className="page-head">
@@ -28,24 +39,12 @@ export function PageHead({ title, sub, children }: { title: string; sub?: string
   );
 }
 
-/** PayLedger-style tab bar under the page title: the other pages of the current rail section the user may open. */
+/** The row under the page title that holds page filters and table tools (TabTools); the section's pages are in the top bar. */
 function SectionTabs() {
   const path = usePathname();
-  const can = useCan();
-  const here = locate(path);
-  const pages = here?.section.pages.filter((p) => !p.perm || can(...p.perm)) ?? [];
   return (
-    // Attendance pages have many filters: they get their own row under the tabs.
+    // Attendance pages have many filters: they lay out left to right.
     <div className={`tab-row${path.startsWith("/attendance") ? " split" : ""}`}>
-      {pages.length > 1 && (
-        <nav className="tabs section-tabs" aria-label={here!.section.label}>
-          {pages.map((p) => (
-            <Link key={p.href} href={p.href} className={p.href === here!.page.href ? "on" : ""} aria-current={p.href === here!.page.href ? "page" : undefined}>
-              {p.label}
-            </Link>
-          ))}
-        </nav>
-      )}
       <div id="tab-tools" className="tab-tools" />
     </div>
   );
@@ -309,6 +308,8 @@ type DropProps = {
   "aria-label"?: string;
   /** Server-side search: the box always shows and each keystroke calls this; options are not filtered here. */
   onSearch?: (q: string) => void;
+  /** Always show the search box (by default only for more than 8 options). */
+  search?: boolean;
 };
 
 /**
@@ -327,6 +328,7 @@ function Dropdown({
   pick,
   shown,
   onSearch,
+  search,
   ...aria
 }: DropProps & { multi: boolean; isOn: (v: string) => boolean; pick: (v: string) => void; shown: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -336,7 +338,7 @@ function Dropdown({
   const wrap = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const searchable = options.length > 8 || !!onSearch;
+  const searchable = search ?? (options.length > 8 || !!onSearch);
   const items = useMemo(() => {
     const k = q.trim().toLowerCase();
     return k && !onSearch ? options.filter((o) => o.label.toLowerCase().includes(k)) : options;
@@ -571,29 +573,118 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
   );
 }
 
-type Col<T> = { h: ReactNode; c: (r: T) => ReactNode; w?: string; right?: boolean };
+/** filter: values the column filter keeps when the table opens (e.g. ["active"]). */
+type Col<T> = { h: ReactNode; c: (r: T) => ReactNode; w?: string; right?: boolean; filter?: string[] };
 const text = (v: unknown): string | null => (typeof v === "string" || typeof v === "number" ? String(v) : null);
 const label = (h: ReactNode, i: number) => text(h) || `Column ${i + 1}`;
+/** A cell's text, read from its children (or a Pill's value); null when it has none. */
+const plain = (v: unknown): string | null => {
+  if (v == null || typeof v === "boolean") return null;
+  if (typeof v === "string" || typeof v === "number") return String(v);
+  if (Array.isArray(v)) {
+    const parts = v.map(plain).filter((x): x is string => x !== null);
+    return parts.length ? parts.join("") : null;
+  }
+  if (typeof v === "object" && "props" in v) {
+    const p = ((v as { props?: { children?: unknown; value?: unknown } }).props ?? {});
+    return plain(p.children) ?? (typeof p.value === "string" ? p.value : null);
+  }
+  return null;
+};
+const BLANK = "";
+
+/** One column's filter: search, tick the values to keep, Apply. */
+function ColFilter({ values, picked, at, onApply, onClose }: { values: string[]; picked?: Set<string>; at: DOMRect; onApply: (v?: Set<string>) => void; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [draft, setDraft] = useState<Set<string>>(new Set(picked ?? []));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: MouseEvent) => !box.current?.contains(e.target as Node) && onClose();
+    const scroll = (e: Event) => !box.current?.contains(e.target as Node) && onClose();
+    document.addEventListener("mousedown", down);
+    window.addEventListener("scroll", scroll, true);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      window.removeEventListener("scroll", scroll, true);
+    };
+  }, [onClose]);
+  const k = q.trim().toLowerCase();
+  const items = k ? values.filter((v) => optLabel(v || "(Blank)").toLowerCase().includes(k)) : values;
+  const all = items.length > 0 && items.every((v) => draft.has(v));
+  const flip = (v: string) => setDraft((d) => {
+    const n = new Set(d);
+    if (n.has(v)) n.delete(v); else n.add(v);
+    return n;
+  });
+  const left = Math.max(8, Math.min(at.left, window.innerWidth - 288));
+  return (
+    <div ref={box} className="col-filter card" style={{ left, top: at.bottom + 4 }} onClick={(e) => e.stopPropagation()}>
+      <div className="dd-search">
+        <Icon name="search" />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search values" />
+      </div>
+      <div className="col-filter-list">
+        <label className="check"><input type="checkbox" checked={all} onChange={() => setDraft((d) => {
+          const n = new Set(d);
+          items.forEach((v) => (all ? n.delete(v) : n.add(v)));
+          return n;
+        })} /> Select all</label>
+        {items.map((v) => (
+          <label key={v} className="check"><input type="checkbox" checked={draft.has(v)} onChange={() => flip(v)} /> {v === BLANK ? <span className="muted">(Blank)</span> : optLabel(v)}</label>
+        ))}
+        {!items.length && <span className="muted small">No matches</span>}
+      </div>
+      <div className="col-filter-foot">
+        <button type="button" className="btn link" onClick={() => onApply(undefined)}>Clear all</button>
+        <span className="row" style={{ gap: 8 }}>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="main" onClick={() => onApply(draft.size ? draft : undefined)}>Apply</Button>
+        </span>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Data table (PayLedger style): search, sortable columns, column picker, CSV export and paging over the rows
  * already loaded; cards on phones. Columns whose cell is plain text or a number sort, search and export by it.
  * shortcut: search/sort/paging cover only the loaded rows; server-side filters stay above the table.
  */
-export function Table<T>({ rows, cols, onRow, empty, name = "export", search = true, exports = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean }) {
+export function Table<T>({ rows, cols, onRow, empty, name = "export", search = true, exports = true, fill = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean; fill?: boolean }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ i: number; asc: boolean } | null>(null);
   const [hidden, setHidden] = useState<Record<number, boolean>>({});
   const [menu, setMenu] = useState(false);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(25);
+  // Column filters: kept values per column index; the open filter and where its header is.
+  const [filters, setFilters] = useState<Record<number, Set<string>>>(() => Object.fromEntries(cols.flatMap((c, i) => (c.filter ? [[i, new Set(c.filter)]] : []))));
+  const [open, setOpen] = useState<{ i: number; at: DOMRect } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // fill: size the scroll area to the space left on screen, so the footer sits at the bottom even with few rows.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!fill || !el || el.closest(".modal")) return;
+    const fit = () => {
+      const foot = el.parentElement?.querySelector(".tbl-foot")?.getBoundingClientRect().height ?? 0;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      el.style.height = `${Math.max(240, window.innerHeight - top - foot - 26)}px`; // 26: page padding + card border
+    };
+    // Re-fit when anything above moves (tools arriving in the tab row, banners); same input gives the same height, so no loop.
+    const ro = new ResizeObserver(fit);
+    ro.observe(document.body);
+    window.addEventListener("resize", fit);
+    return () => { ro.disconnect(); window.removeEventListener("resize", fit); };
+  }, [fill, rows]);
   // PDF: render every row into the print view, then open the browser's print (Save as PDF). print() blocks until closed.
-  const [printing, setPrinting] = useState(false);
+  const [printing, setPrinting] = useState<T[] | null>(null);
+  // With filters or search on, an export first asks: the filtered rows or all of them.
+  const [ask, setAsk] = useState<null | "csv" | "pdf">(null);
   useEffect(() => {
     if (!printing) return;
     window.print();
-    setPrinting(false);
+    setPrinting(null);
   }, [printing]);
   useEffect(() => {
     if (!menu) return;
@@ -605,47 +696,58 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
   const list = useMemo(() => {
     let out = rows ?? [];
     const k = q.trim().toLowerCase();
-    if (k) out = out.filter((r) => cols.some((c) => text(c.c(r))?.toLowerCase().includes(k)) || JSON.stringify(r).toLowerCase().includes(k));
+    for (const [i, keep] of Object.entries(filters)) out = out.filter((r) => keep.has(plain(cols[+i]?.c(r)) ?? BLANK));
+    if (k) out = out.filter((r) => cols.some((c) => plain(c.c(r))?.toLowerCase().includes(k)) || JSON.stringify(r).toLowerCase().includes(k));
     if (sort) {
       const c = cols[sort.i];
       out = [...out].sort((a, b) => {
-        const x = text(c.c(a)) ?? "";
-        const y = text(c.c(b)) ?? "";
+        const x = plain(c.c(a)) ?? "";
+        const y = plain(c.c(b)) ?? "";
         const n = x !== "" && y !== "" && !isNaN(+x) && !isNaN(+y) ? +x - +y : x.localeCompare(y, undefined, { numeric: true });
         return sort.asc ? n : -n;
       });
     }
     return out;
-  }, [rows, cols, q, sort]);
+  }, [rows, cols, q, sort, filters]);
 
   if (!rows) return <Loading table />;
   const shown = cols.map((c, i) => ({ ...c, i })).filter((c) => !hidden[c.i]);
   const pages = Math.max(1, Math.ceil(list.length / size));
   const at = Math.min(page, pages);
   const slice = list.slice((at - 1) * size, at * size);
-  const sortable = (c: Col<T>) => rows.length > 1 && text(c.h) !== null && text(c.c(rows[0])) !== null;
+  const sortable = (c: Col<T>) => rows.length > 1 && !!text(c.h) && rows.some((r) => plain(c.c(r)) !== null);
+  // Distinct cell texts of a column, for its filter (only columns with a heading and some text).
+  const valuesOf = (c: Col<T>) => [...new Set(rows.map((r) => plain(c.c(r)) ?? BLANK))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const filterable = (c: Col<T>) => !!text(c.h) && rows.some((r) => plain(c.c(r)) !== null);
+  const filtered = Object.keys(filters).length > 0 || q.trim() !== "";
   const tools = rows.length > 0;
-  const csv = () => {
+  const csv = (out: T[]) => {
     const line = (vals: string[]) => vals.map((v) => `"${v.replace(/"/g, '""')}"`).join(",");
     const useful = shown.filter((c) => text(c.h));
-    const body = [line(useful.map((c) => label(c.h, c.i))), ...list.map((r) => line(useful.map((c) => text(c.c(r)) ?? "")))].join("\n");
+    const body = [line(useful.map((c) => label(c.h, c.i))), ...out.map((r) => line(useful.map((c) => plain(c.c(r)) ?? "")))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" }));
     a.download = `${name}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
+  const go = (kind: "csv" | "pdf", out: T[]) => {
+    setAsk(null);
+    if (kind === "csv") csv(out);
+    else setPrinting(out);
+  };
+  const exportAs = (kind: "csv" | "pdf") => (list.length !== rows.length ? setAsk(kind) : go(kind, list)); // ask only when filters hide some rows
   const [first, second, ...rest] = shown;
   const printView =
     printing &&
     createPortal(
       <div className="print-only">
         <h1>{document.querySelector("h1")?.textContent || name}</h1>
-        <p>{list.length} rows · printed {new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
+        <p>{printing.length} rows · printed {new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
         <table>
           <thead><tr>{shown.filter((c) => text(c.h)).map((c) => <th key={c.i} style={{ textAlign: c.right ? "right" : undefined }}>{c.h}</th>)}</tr></thead>
           <tbody>
-            {list.map((r, i) => (
+            {printing.map((r, i) => (
               <tr key={i}>{shown.filter((c) => text(c.h)).map((c) => <td key={c.i} style={{ textAlign: c.right ? "right" : undefined }}>{c.c(r)}</td>)}</tr>
             ))}
           </tbody>
@@ -657,6 +759,14 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
   return (
     <div>
       {printView}
+      <Modal open={!!ask} title={ask === "pdf" ? "Export PDF" : "Export CSV"} onClose={() => setAsk(null)}
+        footer={<>
+          <Button onClick={() => setAsk(null)}>Cancel</Button>
+          <Button onClick={() => go(ask!, rows)}>All data ({rows.length})</Button>
+          <Button kind="main" onClick={() => go(ask!, list)}>Filtered data ({list.length})</Button>
+        </>}>
+        <p>Filters or search are applied. Export only the {list.length} matching rows, or all {rows.length} rows?</p>
+      </Modal>
       {tools && (
         <div className="tbl-bar">
           {/* Search, Columns and Export go to the tab row with the page filters (TabTools); here only inside a modal. */}
@@ -668,6 +778,7 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
               </div>
             )}
             <div className="row tbl-actions">
+              {filtered && <Button icon="filter_alt_off" onClick={() => { setFilters({}); setQ(""); setPage(1); }} title="Clear all filters"><span className="lbl">Clear filters</span></Button>}
               <div className="menu-wrap" ref={menuRef}>
                 <Button icon="view_column" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-label="Columns" title="Columns"><span className="lbl">Columns</span></Button>
                 {menu && (
@@ -683,36 +794,48 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
                   </div>
                 )}
               </div>
-              {exports && <Button icon="download" onClick={csv} aria-label="Export CSV" title="Export CSV"><span className="lbl">Export CSV</span></Button>}
+              {exports && <Button icon="download" onClick={() => exportAs("csv")} aria-label="Export CSV" title="Export CSV"><span className="lbl">Export CSV</span></Button>}
               {/* shortcut: PDF is the browser's print view, not audited; build on the server if PDFs must be audited. */}
-              {exports && <Button icon="picture_as_pdf" onClick={() => setPrinting(true)} aria-label="Export PDF" title="Export PDF"><span className="lbl">PDF</span></Button>}
+              {exports && <Button icon="picture_as_pdf" onClick={() => exportAs("pdf")} aria-label="Export PDF" title="Export PDF"><span className="lbl">PDF</span></Button>}
             </div>
           </TabTools>
         </div>
       )}
-      {!list.length ? (
+      {!rows.length ? (
         <div className="empty">
           <span className="tile"><Icon name="inbox" fill /></span>
-          <span>{q ? "Nothing matches your search." : empty ?? "Nothing here yet."}</span>
+          <span>{empty ?? "Nothing here yet."}</span>
         </div>
       ) : (
         <>
-          <div className="table-wrap has-cards">
+          {/* Header and footer stay put; only the rows scroll. */}
+          <div ref={wrapRef} className={`table-wrap has-cards table-scroll${fill ? " fill" : ""}`}>
             <table className="table">
               <thead>
                 <tr>
-                  {shown.map((c) => (
-                    <th key={c.i} style={{ width: c.w, textAlign: c.right ? "right" : undefined }} aria-sort={sort?.i === c.i ? (sort.asc ? "ascending" : "descending") : undefined}>
-                      {sortable(c) ? (
-                        <button onClick={() => setSort(sort?.i === c.i ? { i: c.i, asc: !sort.asc } : { i: c.i, asc: true })}>
-                          {c.h}
-                          <Icon name={sort?.i === c.i ? (sort.asc ? "arrow_upward" : "arrow_downward") : "swap_vert"} />
-                        </button>
-                      ) : (
-                        c.h
-                      )}
-                    </th>
-                  ))}
+                  {shown.map((c) => {
+                    const on = !!filters[c.i];
+                    return (
+                      <th key={c.i} style={{ width: c.w, textAlign: c.right ? "right" : undefined }} aria-sort={sort?.i === c.i ? (sort.asc ? "ascending" : "descending") : undefined}>
+                        <span className="th-in">
+                          {sortable(c) ? (
+                            <button onClick={() => setSort(sort?.i === c.i ? { i: c.i, asc: !sort.asc } : { i: c.i, asc: true })} title="Sort">
+                              {c.h}
+                              <Icon name={sort?.i === c.i ? (sort.asc ? "arrow_upward" : "arrow_downward") : "unfold_more"} />
+                            </button>
+                          ) : (
+                            c.h
+                          )}
+                          {filterable(c) && (
+                            <button className={`th-filter${on ? " on" : ""}`} title="Filter" aria-label={`Filter ${label(c.h, c.i)}`}
+                              onClick={(e) => setOpen(open?.i === c.i ? null : { i: c.i, at: (e.currentTarget as HTMLElement).getBoundingClientRect() })}>
+                              <Icon name="filter_list" />
+                            </button>
+                          )}
+                        </span>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -723,9 +846,31 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
                     ))}
                   </tr>
                 ))}
+                {!list.length && (
+                  <tr>
+                    <td colSpan={shown.length} className="muted" style={{ textAlign: "center", padding: 28 }}>
+                      Nothing matches. <button type="button" className="btn link" onClick={() => { setFilters({}); setQ(""); }}>Clear filters</button>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
+          {open && (
+            <ColFilter
+              values={valuesOf(cols[open.i])}
+              picked={filters[open.i]}
+              at={open.at}
+              onClose={() => setOpen(null)}
+              onApply={(v) => {
+                const n = { ...filters };
+                if (v) n[open.i] = v; else delete n[open.i];
+                setFilters(n);
+                setPage(1);
+                setOpen(null);
+              }}
+            />
+          )}
           <div className="tbl-cards">
             {slice.map((r, i) => (
               <div key={i} className="tbl-card" onClick={onRow ? () => onRow(r) : undefined}>
@@ -744,24 +889,29 @@ export function Table<T>({ rows, cols, onRow, empty, name = "export", search = t
               </div>
             ))}
           </div>
-          {list.length > 10 && (
-            <div className="tbl-foot">
-              <div className="row">
-                <span>Showing {(at - 1) * size + 1}–{Math.min(at * size, list.length)} of {list.length}</span>
+          <div className="tbl-foot">
+            <div className="row">
+              <span>
+                {list.length ? <>Showing <b>{(at - 1) * size + 1}–{Math.min(at * size, list.length)}</b> of <b>{list.length}</b> records</> : "0 records"}
+                {filtered && <span className="muted"> (filtered from {rows.length})</span>}
+              </span>
+              {list.length > 10 && (
                 <Select
                   value={String(size)}
                   onChange={(v) => { setSize(+v); setPage(1); }}
                   options={[10, 25, 50, 100].map((n) => ({ value: String(n), label: `${n} / page` }))}
                   aria-label="Rows per page"
                 />
-              </div>
+              )}
+            </div>
+            {pages > 1 && (
               <div className="row">
                 <Button icon="chevron_left" disabled={at <= 1} onClick={() => setPage(at - 1)}>Prev</Button>
                 <span>Page {at} of {pages}</span>
                 <Button disabled={at >= pages} onClick={() => setPage(at + 1)}>Next <Icon name="chevron_right" /></Button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
     </div>

@@ -83,21 +83,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const access = useAccess();
   const can = useCan();
-  const [open, setOpen] = useState<string | null>(null);
   const [drawer, setDrawer] = useState(false);
-  const fly = useRef<HTMLDivElement>(null);
   const here = locate(path);
+  const tabs = here?.section.pages.filter((p) => !p.perm || can(...p.perm)) ?? [];
+  // On narrow screens the top-bar menu scrolls sideways; keep the current page in view.
+  useEffect(() => { document.querySelector(".top-tabs a.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
   const visible = NAV.map((s) => ({ ...s, pages: s.pages.filter((p) => !p.perm || can(...p.perm)) })).filter((s) => s.pages.length);
   const unread = useApi<{ unread_count: number }>("/attendance/me/notifications", { unread: true });
-  const close = () => setOpen(null);
-  useDismiss(!!open, close, fly, ".rail");
   useEffect(() => {
-    setOpen(null);
     setDrawer(false);
   }, [path]);
-
-  const section = visible.find((s) => s.key === open);
-  const pick = (key: string, pages: { href: string }[]) => (pages.length === 1 ? router.push(pages[0].href) : setOpen(open === key ? null : key));
 
   return (
     <div className="shell">
@@ -108,16 +103,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {visible.map((s) => {
             const on = here?.section.key === s.key;
             return (
-              <button
-                key={s.key}
-                className={`rail-btn${on ? " on" : ""}${open === s.key ? " open" : ""}`}
-                aria-label={s.label}
-                aria-expanded={s.pages.length > 1 ? open === s.key : undefined}
-                onClick={() => pick(s.key, s.pages)}
-              >
+              // A section opens on its first page; its other pages are in the top bar.
+              <Link key={s.key} href={s.pages[0].href} className={`rail-btn${on ? " on" : ""}`} aria-label={s.label} aria-current={on ? "page" : undefined}>
                 <Icon name={s.icon} fill={on} />
-                {open !== s.key && <span className="tip">{s.label}</span>}
-              </button>
+                <span className="tip">{s.label}</span>
+              </Link>
             );
           })}
         </div>
@@ -128,28 +118,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </nav>
-
-      {section && (
-        <div className="flyout" ref={fly} role="dialog" aria-label={`${section.label} navigation`}>
-          <div className="flyout-head">
-            <b><Icon name={section.icon} fill />{section.label}</b>
-            <button className="icon-btn" onClick={close} aria-label="Close panel">
-              <Icon name="chevron_left" />
-            </button>
-          </div>
-          <nav>
-            {section.pages.map((p) => {
-              const on = here?.page.href === p.href;
-              return (
-                <Link key={p.href} href={p.href} className={on ? "on" : ""}>
-                  <span>{p.label}</span>
-                  {on && <Icon name="chevron_right" />}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-      )}
 
       {drawer && (
         <>
@@ -180,6 +148,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <button className="icon-btn mobile-only" onClick={() => setDrawer(true)} aria-label="Open menu">
             <Icon name="menu" />
           </button>
+          {/* The section's pages sit in the top bar; a one-page section shows the breadcrumb instead. */}
+          {here && tabs.length > 1 ? (
+            <nav className="top-tabs" aria-label={here.section.label}>
+              {tabs.map((p) => (
+                <Link key={p.href} href={p.href} className={p.href === here.page.href ? "on" : ""} aria-current={p.href === here.page.href ? "page" : undefined}>
+                  {p.label}
+                </Link>
+              ))}
+            </nav>
+          ) : (
           <div className="crumb">
             {here ? (
               <>
@@ -191,6 +169,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <b>{access.org.name}</b>
             )}
           </div>
+          )}
           <ThemeToggle />
           <Link className="icon-btn boxed" href="/notifications" aria-label="Notifications">
             <Icon name="notifications" />

@@ -51,7 +51,7 @@ async fn shifts_and_roster_end_to_end() {
     assert_eq!((s, b["code"].as_str()), (StatusCode::CONFLICT, Some("code_in_use")), "{b}");
     let mor = shift(&w, "key-at-sh-mor1", json!({ "code": "MOR", "name": "Morning", "valid_from": "2026-01-01", "start_time": "06:00", "end_time": "14:00" })).await;
     let eve = shift(&w, "key-at-sh-eve1", json!({ "code": "EVE", "name": "Evening", "valid_from": "2026-01-01", "start_time": "14:00", "end_time": "22:00" })).await;
-    let blr_only = shift(&w, "key-at-sh-blr1", json!({ "code": "BLRX", "name": "Bengaluru only", "valid_from": "2026-01-01", "branch_id": w.blr })).await;
+    let blr_only = shift(&w, "key-at-sh-blr1", json!({ "code": "BLRX", "name": "Bengaluru only", "valid_from": "2026-01-01", "branch_ids": [w.blr] })).await;
 
     // SH4: a later version is scheduled; it can be discarded (twice: same answer); earlier dates keep the old one (BR-05).
     let vuri = format!("/v1/attendance/shifts/{gen}/versions");

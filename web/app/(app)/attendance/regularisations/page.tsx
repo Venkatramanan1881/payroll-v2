@@ -12,7 +12,6 @@ type Req = {
   decisions: { level: number; action: string; actor: string | null; reason: string | null; at: string }[]; cancel_reason: string | null;
 };
 const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: x.replace(/_/g, " ") }));
-const STATES = ["pending", "escalated", "approved", "rejected", "auto_rejected", "withdrawn", "cancelled"];
 const KINDS = ["missed_punch", "late", "early", "wrong_punch", "whole_day"];
 const showReq = (r: Record<string, string | null>) =>
   Object.entries(r ?? {})
@@ -22,7 +21,7 @@ const showReq = (r: Record<string, string | null>) =>
 
 export default function Regularisations() {
   const can = useCan();
-  const [f, setF] = useState({ state: "pending", from: "", to: "", awaiting_me: "" });
+  const [f, setF] = useState({ from: "", to: "" });
   const list = useApi<{ items: Req[] }>("/attendance/regularisations", f);
   const [open, setOpen] = useState<string | null>(null);
   const [raising, setRaising] = useState(false);
@@ -33,10 +32,8 @@ export default function Regularisations() {
         {can("attendance.regularisation.request") && <Button kind="main" icon="add" onClick={() => setRaising(true)}>Raise on behalf</Button>}
       </PageHead>
       <TabTools>
-        <Field label="State"><Select value={f.state} onChange={set("state")} options={opts(STATES)} placeholder="Any" /></Field>
         <Field label="From"><input type="date" value={f.from} onChange={(e) => set("from")(e.target.value)} /></Field>
         <Field label="To"><input type="date" value={f.to} onChange={(e) => set("to")(e.target.value)} /></Field>
-        <Field label="Show"><Select value={f.awaiting_me} onChange={set("awaiting_me")} options={[{ value: "true", label: "Waiting for me" }]} placeholder="All I can see" /></Field>
       </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>
@@ -51,7 +48,7 @@ export default function Regularisations() {
             { h: "Asked for", c: (r) => showReq(r.requested) },
             { h: "Level", c: (r) => `${r.level}/${r.levels}${r.over_limit ? " · over limit" : ""}` },
             { h: "Waiting on", c: (r) => r.current_approver ?? "—" },
-            { h: "State", c: (r) => <Pill value={r.state} /> },
+            { h: "State", c: (r) => <Pill value={r.state} />, filter: ["pending"] },
           ]}
         />
       </Card>

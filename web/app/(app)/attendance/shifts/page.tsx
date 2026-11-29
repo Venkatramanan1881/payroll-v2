@@ -1,21 +1,39 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Button, Card, Code, ErrorBox, Field, fmtDate, Modal, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Button, Card, Code, ErrorBox, Field, fmtDate, Icon, Modal, MultiSelect, PageHead, Pill, ReasonDialog, Select, Table } from "@/components/ui";
+import { api, ApiError } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches } from "@/lib/lookups";
 import { hhmm, toTime } from "../_shared";
 
 type Times = Record<string, any>;
-type Shift = { id: string; code: string; name: string; branch_id: string | null; state: string; version: number; current: (Times & { valid_from: string }) | null };
+type Shift = { id: string; code: string; name: string; branch_ids: string[]; state: string; version: number; current: (Times & { valid_from: string }) | null };
 
 // ShiftTimes defaults (core/src/shifts.rs).
 const DEFAULT_TIMES: Times = {
   kind: "fixed", start_time: "09:00", end_time: "18:00", is_night: false, night_date_rule: "start_date", required_minutes: 480,
   window_before_min: 180, window_after_min: 360, flex_earliest: "", flex_latest: "", core_start: "", core_end: "",
-  break_kind: "", break_start: "", break_end: "", half_day_point: "middle", half_day_time: "", break_ids: [],
+  break_kind: "", break_start: "", break_end: "", half_day_point: "middle", half_day_time: "", break_ids: [], half_sessions: null,
 };
+type Ses = { start: string; end: string; break_kind: "none" | "fixed" | "flexible"; break_minutes: number; break_start: string; break_end: string };
+const toMin = (v: string) => (v ? +v.slice(0, 2) * 60 + +v.slice(3, 5) : 0);
+const fromMin = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const span = (a: string, b: string) => (toMin(b) - toMin(a) + 1440) % 1440;
+const hrs = (m: number) => `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} m` : ""}`;
+/** A fixed break's minutes are its window's length. */
+const sesMinutes = (x: Ses) => (x.break_kind === "fixed" ? span(x.break_start, x.break_end) : x.break_kind === "flexible" ? x.break_minutes : 0);
+/** Two halves split at `at` (default the middle), no breaks. */
+const splitSessions = (t: Times, at?: string): Ses[] => {
+  const mid = at || fromMin(toMin(t.start_time) + Math.floor(span(t.start_time, t.end_time) / 2));
+  const blank = { break_kind: "none" as const, break_minutes: 0, break_start: "", break_end: "" };
+  return [{ start: t.start_time, end: mid, ...blank }, { start: mid, end: t.end_time, ...blank }];
+};
+const sessionsBody = (xs: Ses[]) =>
+  xs.map((x) => ({
+    start: toTime(x.start), end: toTime(x.end), break_kind: x.break_kind, break_minutes: sesMinutes(x),
+    break_start: x.break_kind === "fixed" ? toTime(x.break_start) : null, break_end: x.break_kind === "fixed" ? toTime(x.break_end) : null,
+  }));
 type Brk = { id: string; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null };
 const brkText = (b: Brk) => `${b.minutes} min, ${b.paid ? "paid" : "unpaid"}${b.window_start ? `, ${hhmm(b.window_start)}–${hhmm(b.window_end)}` : ""}`;
 const breakCell = (v: Times | null | undefined) =>
@@ -26,95 +44,190 @@ const LABEL: Record<string, string> = {
   fixed: "Fixed times", flexible: "Flexible hours", flexible_core: "Flexible with core hours", split: "Split (two parts)",
   start_date: "Day it starts", end_date: "Day it ends",
   window: "Any time in a window",
-  middle: "Middle of the shift", fixed_time: "At a set time", break_start: "When the break starts",
-};
-const KIND_HINT: Record<string, string> = {
-  fixed: "Works the set start to end; late and early are checked.",
-  flexible: "Only hours count; come any time between the flex earliest and latest.",
-  flexible_core: "Hours count, and the core hours must be covered.",
-  split: "Two parts with a gap; the gap is this shift's break.",
+  middle: "Middle of the shift", fixed_time: "At a set time", break_start: "When the break starts", sessions: "Custom sessions",
 };
 const kindLabel = (k?: string) => (k ? LABEL[k] ?? k : "—");
 
 /** Form values → API body: times get seconds, blanks become null. */
+// A fixed shift always has its two halves; until edited they follow the shift times, split at the middle.
+// A split shift's halves are its two parts; flexible shifts split at the middle.
+const halvesOf = (t: Times): Ses[] => t.half_sessions ?? splitSessions(t);
 const timesBody = (t: Times) =>
-  Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? toTime(t[k]) : k === "break_kind" ? (t.kind === "split" && t[k]) || null : k === "break_ids" ? (t.kind === "split" ? [] : t[k]) : t[k]]));
-const fromVersion = (v: Times | null) => (v ? Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? hhmm(v[k]) : k === "break_ids" ? (v.breaks ?? []).map((b: Brk) => b.id) : v[k] ?? ""])) : { ...DEFAULT_TIMES });
+  Object.fromEntries(
+    Object.keys(DEFAULT_TIMES).map((k) => [
+      k,
+      TIME_KEYS.includes(k) ? toTime(t[k])
+        : k === "break_kind" ? (t.kind === "split" && t[k]) || null
+        : k === "break_ids" ? (t.kind === "split" ? [] : t[k])
+        : k === "half_day_point" ? (t.kind === "split" ? "break_start" : "middle")
+        : k === "half_day_time" ? null
+        : k === "half_sessions" ? (t.kind === "fixed" ? sessionsBody(halvesOf(t)) : null)
+        : t[k],
+    ]),
+  );
+const fromVersion = (v: Times | null) => {
+  if (!v) return { ...DEFAULT_TIMES };
+  const t: Times = Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? hhmm(v[k]) : k === "break_ids" ? (v.breaks ?? []).map((b: Brk) => b.id) : v[k] ?? ""]));
+  t.half_sessions = null;
+  // Older versions split at a set time: keep that split as the two halves.
+  if (!v.half_sessions && v.kind === "fixed" && v.half_day_point === "fixed_time") t.half_sessions = splitSessions(t, hhmm(v.half_day_time));
+  if (v.half_sessions) {
+    t.half_sessions = v.half_sessions.map((x: Times) => ({ ...x, start: hhmm(x.start), end: hhmm(x.end), break_start: hhmm(x.break_start), break_end: hhmm(x.break_end) }));
+  }
+  return t;
+};
+
+/** Pick-one buttons. */
+function Chips({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
+  return (
+    <div className="chips">
+      {options.map(([v, l]) => (
+        <button key={v} type="button" className={`chip${value === v ? " on" : ""}`} onClick={() => onChange(v)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+/** One half-day session: its hours and its own break. */
+/** A half's name from when it starts: the time says which half it is. */
+const partOfDay = (v: string) => {
+  const h = toMin(v) / 60;
+  return h >= 5 && h < 12 ? "Morning" : h >= 12 && h < 17 ? "Afternoon" : h >= 17 && h < 21 ? "Evening" : "Night";
+};
+const halfName = (x: Ses) => `${partOfDay(x.start)} half`;
+
+function SessionEditor({ x, set }: { x: Ses; set: (x: Ses) => void }) {
+  const f = (k: keyof Ses) => (v: any) => set({ ...x, [k]: v });
+  const work = span(x.start, x.end) - sesMinutes(x);
+  return (
+    <div className="card" style={{ padding: 14 }}>
+      <div className="spread" style={{ marginBottom: 10 }}>
+        <b>{halfName(x)}</b>
+        <span className="muted small">{work > 0 ? hrs(work) : "—"} to work</span>
+      </div>
+      <div className="grid2">
+        <Field label="From"><input type="time" value={x.start} onChange={(e) => f("start")(e.target.value)} /></Field>
+        <Field label="To"><input type="time" value={x.end} onChange={(e) => f("end")(e.target.value)} /></Field>
+      </div>
+      <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <Chips value={x.break_kind} onChange={(v) => f("break_kind")(v)} options={[["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"]]} />
+        {x.break_kind === "flexible" && (
+          <Field label="Minutes"><input type="number" min={1} value={x.break_minutes} onChange={(e) => f("break_minutes")(Number(e.target.value))} style={{ width: 100 }} /></Field>
+        )}
+        {x.break_kind === "fixed" && (
+          <>
+            <Field label="Break from"><input type="time" value={x.break_start} onChange={(e) => f("break_start")(e.target.value)} /></Field>
+            <Field label="Break to"><input type="time" value={x.break_end} onChange={(e) => f("break_end")(e.target.value)} /></Field>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// A fixed or split shift that ends at or before it starts runs past midnight.
+const withNight = (t: Times): Times => ({ ...t, is_night: t.kind !== "flexible" && t.kind !== "flexible_core" && !!t.start_time && !!t.end_time && t.end_time <= t.start_time });
 
 function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error: any }) {
-  const f = (k: string) => (v: any) => set({ ...t, [k]: v });
+  const f = (k: string) => (v: any) => set(withNight({ ...t, [k]: v }));
   const brks = useApi<{ items: Brk[] }>("/attendance/break-templates", { state: "active" });
   const ids: string[] = t.break_ids ?? [];
-  const time = (k: string, label: string, hint?: string) => (
-    <Field label={label} name={k} error={error} hint={hint}>
+  const time = (k: string, label: string) => (
+    <Field label={label} name={k} error={error}>
       <input type="time" value={t[k] ?? ""} onChange={(e) => f(k)(e.target.value)} />
     </Field>
   );
-  const num = (k: string, label: string, hint?: string) => (
-    <Field label={label} name={k} error={error} hint={hint}>
+  const num = (k: string, label: string) => (
+    <Field label={label} name={k} error={error}>
       <input type="number" value={t[k]} onChange={(e) => f(k)(Number(e.target.value))} />
     </Field>
   );
+  const flexible = t.kind === "flexible" || t.kind === "flexible_core";
+  const halves = halvesOf(t);
+  const sessionErrors = ["half_sessions", "half_sessions[0]", "half_sessions[1]"].map((k, i) => {
+    const msg = error?.field?.(k);
+    return msg ? <small key={k} className="err">{i ? `${halfName(halves[i - 1])}: ` : ""}{msg}</small> : null;
+  });
+
   return (
-    <div className="grid2">
-      <Field label="Kind" name="kind" error={error} hint={KIND_HINT[t.kind]}>
-        <Select value={t.kind} onChange={f("kind")} options={opts(["fixed", "flexible", "flexible_core", "split"])} />
-      </Field>
-      {time("start_time", "Start")}
-      {time("end_time", "End")}
-      {num("required_minutes", "Hours needed (minutes)", "Minutes worked for a full day, e.g. 480 = 8 hours.")}
-      {num("window_before_min", "Punch window before start (min)", "How early a punch still counts for this shift.")}
-      {num("window_after_min", "Punch window after end (min)", "How late a punch still counts for this shift.")}
-      <Field label="Night shift" name="is_night" error={error}>
-        <span className="check"><input type="checkbox" checked={!!t.is_night} onChange={(e) => f("is_night")(e.target.checked)} /> Crosses midnight</span>
-      </Field>
-      {t.is_night && (
-        <Field label="Count the night on" name="night_date_rule" error={error} hint="Which date the attendance is recorded against.">
-          <Select value={t.night_date_rule} onChange={f("night_date_rule")} options={opts(["start_date", "end_date"])} />
+    <>
+      <div className="form-section">
+        <h3>Type</h3>
+        <Field label="" name="kind" error={error}>
+          <Chips value={t.kind}
+            onChange={(k) => set(withNight({ ...t, kind: k, break_kind: k === "split" ? t.break_kind || "fixed" : "" }))}
+            options={[["fixed", "Fixed"], ["flexible", "Flexible"], ["flexible_core", "Flexible + core"], ["split", "Split"]]} />
         </Field>
-      )}
-      {(t.kind === "flexible" || t.kind === "flexible_core") && (
-        <>
-          {time("flex_earliest", "Earliest start", "No one can start before this.")}
-          {time("flex_latest", "Latest end", "Work after this doesn't count.")}
-        </>
-      )}
-      {t.kind === "flexible_core" && (
-        <>
-          {time("core_start", "Core hours from", "Must be present from this time…")}
-          {time("core_end", "Core hours to", "…until this time.")}
-        </>
-      )}
-      {/* Only a split shift carries its break (the gap); other breaks come from the policy set (BK, AC-AT-01.2). */}
-      {t.kind === "split" && (
-        <Field label="Gap between parts" name="break_kind" error={error} hint="Fixed times: the gap is exactly these times. Window: taken any time inside it.">
-          <Select value={t.break_kind} onChange={f("break_kind")} options={opts(["fixed", "window"])} placeholder="No gap" />
-        </Field>
-      )}
-      {t.kind === "split" && t.break_kind && (
-        <>
-          {time("break_start", "Gap starts")}
-          {time("break_end", "Gap ends")}
-        </>
-      )}
-      {t.kind !== "split" && (
-        <Field label="Breaks" name="break_ids" error={error} wide hint={<>None ticked = the policy set&apos;s break applies. Make templates on the <Link href="/attendance/breaks">Breaks</Link> tab.</>}>
-          <div className="stack" style={{ gap: 6 }}>
-            {(brks.data?.items ?? []).map((b) => (
-              <label key={b.id} className="check">
-                <input type="checkbox" checked={ids.includes(b.id)} onChange={(e) => f("break_ids")(e.target.checked ? [...ids, b.id] : ids.filter((x) => x !== b.id))} />
-                <span><Code>{b.code}</Code> {b.name} <span className="muted small">· {brkText(b)}</span></span>
-              </label>
-            ))}
-            {brks.data && !brks.data.items.length && <span className="muted small">No break templates yet.</span>}
+      </div>
+
+      <div className="form-section">
+        <h3>Timing</h3>
+        <div className="grid2">
+          {time("start_time", "Start")}
+          {time("end_time", t.is_night ? "End (next day)" : "End")}
+          <Field label="Full day hours" name="required_minutes" error={error}>
+            <input type="number" step={0.5} min={0.5} value={t.required_minutes / 60} onChange={(e) => set({ ...t, required_minutes: Math.round(Number(e.target.value) * 60) })} />
+          </Field>
+          {t.is_night && (
+            <Field label="Attendance date" name="night_date_rule" error={error}>
+              <Select value={t.night_date_rule} onChange={f("night_date_rule")} options={opts(["start_date", "end_date"])} />
+            </Field>
+          )}
+          {flexible && time("flex_earliest", "Earliest start")}
+          {flexible && time("flex_latest", "Latest end")}
+          {t.kind === "flexible_core" && time("core_start", "Core from")}
+          {t.kind === "flexible_core" && time("core_end", "Core to")}
+        </div>
+      </div>
+
+      <div className="form-section">
+        <h3>{t.kind === "split" ? "Gap between parts" : "Breaks"}</h3>
+        {t.kind === "split" ? (
+          <div className="stack" style={{ gap: 12 }}>
+            <Field label="" name="break_kind" error={error}>
+              <Chips value={t.break_kind || "fixed"} onChange={f("break_kind")} options={[["fixed", "Fixed time"], ["window", "Any time in a window"]]} />
+            </Field>
+            <div className="grid2">
+              {time("break_start", "From")}
+              {time("break_end", "To")}
+            </div>
           </div>
-        </Field>
+        ) : (
+          <Field label="" name="break_ids" error={error}>
+            <div className="chips">
+              <button type="button" className={`chip${ids.length ? "" : " on"}`} onClick={() => set({ ...t, break_ids: [] })}>Policy set break</button>
+              {(brks.data?.items ?? []).map((b) => (
+                <button key={b.id} type="button" className={`chip${ids.includes(b.id) ? " on" : ""}`} title={brkText(b)}
+                  onClick={() => set({ ...t, break_ids: ids.includes(b.id) ? ids.filter((x) => x !== b.id) : [...ids, b.id] })}>
+                  {b.name} · {b.minutes} min
+                </button>
+              ))}
+              <Link href="/attendance/breaks" className="chip">+ Template</Link>
+            </div>
+          </Field>
+        )}
+      </div>
+
+      {t.kind === "fixed" && (
+        <div className="form-section">
+          <h3>Half day</h3>
+          <div className="stack" style={{ gap: 12 }}>
+            {sessionErrors}
+            {halves.map((x, i) => (
+              <SessionEditor key={i} x={x} set={(nx) => set({ ...t, half_sessions: halves.map((y, j) => (j === i ? nx : y)) })} />
+            ))}
+          </div>
+        </div>
       )}
-      <Field label="Half day splits at" name="half_day_point" error={error} hint="Where the first half ends and the second begins, for half-day leave: late and early are checked against it.">
-        <Select value={t.half_day_point} onChange={f("half_day_point")} options={opts(["middle", "fixed_time", t.kind === "split" ? "break_start" : ""].filter(Boolean))} />
-      </Field>
-      {t.half_day_point === "fixed_time" && time("half_day_time", "Half day at")}
-    </div>
+
+      <details className="form-section">
+        <summary className="small muted" style={{ cursor: "pointer" }}>Punch window</summary>
+        <div className="grid2" style={{ marginTop: 12 }}>
+          {num("window_before_min", "Minutes before start")}
+          {num("window_after_min", "Minutes after end")}
+        </div>
+      </details>
+    </>
   );
 }
 
@@ -122,22 +235,18 @@ export default function Shifts() {
   const can = useCan();
   const manage = can("attendance.shift.manage");
   const branches = useBranches();
-  const [state, setState] = useState("active");
-  const [branch, setBranch] = useState("");
-  const list = useApi<{ items: Shift[] }>("/attendance/shifts", { state, branch_id: branch });
+  const list = useApi<{ items: Shift[] }>("/attendance/shifts");
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [sel, setSel] = useState<Shift | null>(null);
-  const bname = (id: string | null) => (id ? branches.options.find((o) => o.value === id)?.label ?? "—" : "All branches");
+  const bname = (ids: string[]) => (ids?.length ? ids.map((id) => branches.options.find((o) => o.value === id)?.label ?? "—").join(", ") : "All branches");
 
   return (
     <>
       <PageHead title="Shifts">
+        {manage && <Button icon="upload_file" onClick={() => setImporting(true)}>Import</Button>}
         {manage && <Button kind="main" icon="add" onClick={() => setCreating(true)}>New shift</Button>}
       </PageHead>
-      <TabTools>
-        <Select value={state} onChange={setState} options={opts(["active", "inactive"])} placeholder="Any state" />
-        <Select value={branch} onChange={setBranch} options={branches.options} placeholder="Any branch" />
-      </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>
         <Table
@@ -147,16 +256,17 @@ export default function Shifts() {
           cols={[
             { h: "Code", c: (s) => <Code>{s.code}</Code> },
             { h: "Name", c: (s) => s.name },
-            { h: "Branch", c: (s) => bname(s.branch_id) },
+            { h: "Branch", c: (s) => bname(s.branch_ids) },
             { h: "Kind", c: (s) => kindLabel(s.current?.kind) },
             { h: "Times", c: (s) => (s.current ? `${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}${s.current.is_night ? " (+1d)" : ""}` : "—") },
             { h: "Hours", c: (s) => (s.current ? `${s.current.required_minutes / 60} h` : "—") },
             { h: "Break", c: (s) => breakCell(s.current) },
-            { h: "State", c: (s) => <Pill value={s.state} /> },
+            { h: "State", c: (s) => <Pill value={s.state} />, filter: ["active"] },
           ]}
         />
       </Card>
       {creating && <CreateShift branches={branches.options} onClose={() => setCreating(false)} onDone={list.reload} />}
+      {importing && <ImportShifts onClose={() => setImporting(false)} onDone={list.reload} />}
       {sel && <ShiftDetail shift={sel} manage={manage} branches={branches.options} onClose={() => setSel(null)} onChanged={list.reload} />}
     </>
   );
@@ -164,10 +274,10 @@ export default function Shifts() {
 
 function CreateShift({ branches, onClose, onDone }: { branches: { value: string; label: string }[]; onClose: () => void; onDone: () => void }) {
   const act = useAction();
-  const [head, setHead] = useState({ code: "", name: "", branch_id: "", valid_from: today() });
+  const [head, setHead] = useState({ code: "", name: "", branch_ids: [] as string[], valid_from: today() });
   const [t, setT] = useState<Times>({ ...DEFAULT_TIMES });
   const save = () =>
-    act.run(() => api("/attendance/shifts", { body: { ...head, branch_id: head.branch_id || null, ...timesBody(t) } })).then((r) => {
+    act.run(() => api("/attendance/shifts", { body: { ...head, ...timesBody(t) } })).then((r) => {
       if (r) {
         onDone();
         onClose();
@@ -178,13 +288,13 @@ function CreateShift({ branches, onClose, onDone }: { branches: { value: string;
       <div className="grid2 form-section">
         <Field label="Code" name="code" error={act.error}><input value={head.code} onChange={(e) => setHead({ ...head, code: e.target.value })} /></Field>
         <Field label="Name" name="name" error={act.error}><input value={head.name} onChange={(e) => setHead({ ...head, name: e.target.value })} /></Field>
-        <Field label="Branch" name="branch_id" error={act.error} hint="Blank = usable at every branch">
-          <Select value={head.branch_id} onChange={(v) => setHead({ ...head, branch_id: v })} options={branches} placeholder="All branches" />
+        <Field label="Branches" name="branch_ids" error={act.error}>
+          <MultiSelect value={head.branch_ids} onChange={(v) => setHead({ ...head, branch_ids: v })} options={branches} placeholder="All branches" search />
         </Field>
-        <Field label="Times start from" name="valid_from" error={act.error}><input type="date" value={head.valid_from} onChange={(e) => setHead({ ...head, valid_from: e.target.value })} /></Field>
+        <Field label="Starts from" name="valid_from" error={act.error}><input type="date" value={head.valid_from} onChange={(e) => setHead({ ...head, valid_from: e.target.value })} /></Field>
       </div>
       <TimesForm t={t} set={setT} error={act.error} />
-      <ErrorBox error={act.error} fields={["code", "name", "branch_id", "valid_from", ...Object.keys(DEFAULT_TIMES)]} />
+      <ErrorBox error={act.error} fields={["code", "name", "branch_ids", "valid_from", ...Object.keys(DEFAULT_TIMES)]} />
     </Modal>
   );
 }
@@ -194,7 +304,7 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
   const act = useAction();
   const [doc, setDoc] = useState(shift);
   const [name, setName] = useState(shift.name);
-  const [branch, setBranch] = useState(shift.branch_id ?? "");
+  const [branch, setBranch] = useState<string[]>(shift.branch_ids ?? []);
   const [adding, setAdding] = useState(false);
   const [from, setFrom] = useState(today());
   const [t, setT] = useState<Times>(fromVersion(shift.current));
@@ -203,7 +313,7 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
     if (d) setDoc(d);
     onChanged();
   };
-  const rename = () => act.run(() => api<Shift>(`/attendance/shifts/${doc.id}`, { method: "PATCH", body: { name, branch_id: branch || null }, version: doc.version })).then((d) => d && refresh(d));
+  const rename = () => act.run(() => api<Shift>(`/attendance/shifts/${doc.id}`, { method: "PATCH", body: { name, branch_ids: branch }, version: doc.version })).then((d) => d && refresh(d));
   const addVersion = () =>
     act.run(() => api(`/attendance/shifts/${doc.id}/versions`, { body: { valid_from: from, ...timesBody(t) } })).then((r) => {
       if (r) {
@@ -233,7 +343,7 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
         {manage && (
           <div className="filters">
             <Field label="Name" name="name" error={act.error}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-            <Field label="Branch" name="branch_id" error={act.error}><Select value={branch} onChange={setBranch} options={branches} placeholder="All branches" /></Field>
+            <Field label="Branches" name="branch_ids" error={act.error}><MultiSelect value={branch} onChange={setBranch} options={branches} placeholder="All branches" search /></Field>
             <Button onClick={rename} disabled={act.busy}>Save</Button>
             {doc.state === "active" ? (
               <Button kind="danger" onClick={() => setAsk("deactivate")}>Deactivate</Button>
@@ -242,7 +352,7 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
             )}
           </div>
         )}
-        <ErrorBox error={ask ? null : act.error} fields={["name", "branch_id", "valid_from", ...Object.keys(DEFAULT_TIMES)]} />
+        <ErrorBox error={ask ? null : act.error} fields={["name", "branch_ids", "valid_from", ...Object.keys(DEFAULT_TIMES)]} />
         <div className="spread">
           <h3>Versions</h3>
           {manage && !adding && <Button icon="add" onClick={() => setAdding(true)}>New version</Button>}
@@ -277,6 +387,142 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
         onClose={() => setAsk(null)}
         onConfirm={(r) => (ask === "deactivate" ? setState("deactivate", r) : ask && discard(ask.discard, r))}
       />
+    </Modal>
+  );
+}
+
+// Bulk import: a CSV with one shift per row; each row goes through the normal create call, so the same checks apply.
+const IMPORT_COLS = ["code", "name", "branches", "kind", "start_time", "end_time", "hours", "flex_earliest", "flex_latest", "core_start", "core_end", "gap_type", "gap_start", "gap_end", "break_templates", "valid_from"];
+const IMPORT_SAMPLE = [
+  ["GEN", "General", "", "fixed", "09:00", "18:00", "8", "", "", "", "", "", "", "", "", ""],
+  ["NGT", "Night", "CBE;CHN", "fixed", "22:00", "06:00", "8", "", "", "", "", "", "", "", "", ""],
+  ["FLX", "Flexible 8 hours", "", "flexible", "09:00", "18:00", "8", "07:00", "21:00", "", "", "", "", "", "", ""],
+  ["SPL", "Split", "", "split", "08:00", "20:00", "8", "", "", "", "", "fixed", "13:00", "16:00", "", ""],
+];
+const csvLine = (xs: string[]) => xs.map((v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(",");
+/** Minimal CSV reader: quoted fields, doubled quotes, CRLF. */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+type ImpRow = { line: number; v: Record<string, string>; status: "ready" | "ok" | "error"; msg?: string };
+
+function ImportShifts({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const branches = useBranches();
+  const brks = useApi<{ items: Brk[] }>("/attendance/break-templates", { state: "active" });
+  const [rows, setRows] = useState<ImpRow[] | null>(null);
+  const [bad, setBad] = useState("");
+  const [busy, setBusy] = useState(false);
+  const template = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + [IMPORT_COLS, ...IMPORT_SAMPLE].map(csvLine).join("\r\n")], { type: "text/csv" }));
+    a.download = "shift-import-template.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const read = async (file?: File) => {
+    setBad("");
+    setRows(null);
+    if (!file) return;
+    const all = parseCsv((await file.text()).replace(/^﻿/, ""));
+    const head = (all[0] ?? []).map((h) => h.trim().toLowerCase());
+    const missing = ["code", "name", "kind", "start_time", "end_time", "hours"].filter((c) => !head.includes(c));
+    if (missing.length) return setBad(`Missing columns: ${missing.join(", ")}. Download the template for the layout.`);
+    if (all.length < 2) return setBad("The file has no rows under the header.");
+    if (all.length > 501) return setBad("Up to 500 shifts per file.");
+    setRows(all.slice(1).map((r, i) => ({ line: i + 2, v: Object.fromEntries(head.map((h, j) => [h, (r[j] ?? "").trim()])), status: "ready" })));
+  };
+  // CSV row → create body; throws a readable message for codes that don't match.
+  const body = (v: Record<string, string>) => {
+    const codes = (s: string) => s.split(/[;|]/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+    const branch_ids = codes(v.branches ?? "").map((c) => {
+      const b = branches.data?.items.find((i) => (i.short_code ?? i.code ?? "").toUpperCase() === c);
+      if (!b) throw new Error(`Unknown branch ${c}`);
+      return b.id;
+    });
+    const break_ids = codes(v.break_templates ?? "").map((c) => {
+      const b = brks.data?.items.find((i) => i.code.toUpperCase() === c);
+      if (!b) throw new Error(`Unknown break template ${c}`);
+      return b.id;
+    });
+    const hours = Number(v.hours);
+    if (!(hours > 0)) throw new Error("Hours must be a number above 0");
+    const kind = (v.kind || "fixed").toLowerCase();
+    const t = withNight({
+      ...DEFAULT_TIMES, kind, start_time: v.start_time, end_time: v.end_time, required_minutes: Math.round(hours * 60),
+      flex_earliest: v.flex_earliest ?? "", flex_latest: v.flex_latest ?? "", core_start: v.core_start ?? "", core_end: v.core_end ?? "",
+      break_kind: kind === "split" ? (v.gap_type || "fixed").toLowerCase() : "", break_start: v.gap_start ?? "", break_end: v.gap_end ?? "", break_ids,
+    });
+    return { code: v.code, name: v.name, branch_ids, valid_from: v.valid_from || today(), ...timesBody(t) };
+  };
+  const run = async () => {
+    if (!rows) return;
+    setBusy(true);
+    const out = [...rows];
+    for (let i = 0; i < out.length; i++) {
+      if (out[i].status === "ok") continue;
+      try {
+        await api("/attendance/shifts", { body: body(out[i].v) });
+        out[i] = { ...out[i], status: "ok", msg: undefined };
+      } catch (e) {
+        const msg = e instanceof ApiError && e.errors.length ? e.errors.map((f) => `${f.field}: ${f.message}`).join("; ") : (e as Error).message;
+        out[i] = { ...out[i], status: "error", msg };
+      }
+      setRows([...out]);
+    }
+    setBusy(false);
+    if (out.some((r) => r.status === "ok")) onDone();
+  };
+  const ok = rows?.filter((r) => r.status === "ok").length ?? 0;
+  const failed = rows?.filter((r) => r.status === "error").length ?? 0;
+  return (
+    <Modal open wide title="Import shifts" onClose={onClose}
+      footer={<><Button onClick={onClose}>Close</Button>{rows && <Button kind="main" disabled={busy || ok === rows.length} onClick={run}>{busy ? "Importing…" : failed ? "Retry failed rows" : `Import ${rows.length} shifts`}</Button>}</>}>
+      <div className="stack">
+        <div className="row">
+          <Button icon="download" onClick={template}>Download template</Button>
+          <label className="btn">
+            <Icon name="upload_file" /> Choose CSV file
+            <input type="file" accept=".csv,text/csv" hidden onChange={(e) => { read(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+        </div>
+        <p className="muted small">
+          One shift per row. kind: fixed, flexible, flexible_core or split. branches and break_templates: codes separated by ; (blank = all branches / policy set break).
+          Flexible shifts need flex_earliest and flex_latest; split shifts need gap_start and gap_end. valid_from blank = today. From Excel, use Save as → CSV.
+        </p>
+        {bad && <div className="alert error">{bad}</div>}
+        {rows && (
+          <>
+            {(ok > 0 || failed > 0) && <p className="small">{ok} imported{failed ? `, ${failed} failed` : ""}.</p>}
+            <Table name="shift-import" exports={false} search={false} fill={false} rows={rows}
+              cols={[
+                { h: "Line", c: (r) => r.line },
+                { h: "Code", c: (r) => r.v.code },
+                { h: "Name", c: (r) => r.v.name },
+                { h: "Kind", c: (r) => r.v.kind },
+                { h: "Times", c: (r) => `${r.v.start_time}–${r.v.end_time}` },
+                { h: "Result", c: (r) => <><Pill value={r.status === "ok" ? "imported" : r.status} />{r.msg && <div className="err small">{r.msg}</div>}</> },
+              ]} />
+          </>
+        )}
+      </div>
     </Modal>
   );
 }

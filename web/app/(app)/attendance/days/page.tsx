@@ -1,17 +1,13 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, mins, PageHead, Pill, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, mins, PageHead, Pill, Table, TabTools } from "@/components/ui";
 import { today, useApi } from "@/lib/hooks";
-import { useBranches, useList } from "@/lib/lookups";
-import { addDays, DAY_STATUSES } from "../_shared";
+import { addDays } from "../_shared";
 import { Day, DayDetail } from "./DayDetail";
 
-const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: x.replace(/_/g, " ") }));
 
 export default function Days() {
-  const branches = useBranches();
-  const departments = useList("departments");
-  const [f, setF] = useState({ from: addDays(today(), -6), to: today(), branch_id: "", department_id: "", status: "", flag: "", late: "", state: "" });
+  const [f, setF] = useState({ from: addDays(today(), -6), to: today(), });
   const [cursor, setCursor] = useState<string | undefined>();
   const list = useApi<{ items: Day[]; next_cursor: string | null }>("/attendance/days", { ...f, cursor });
   const [open, setOpen] = useState<Day | null>(null);
@@ -25,12 +21,6 @@ export default function Days() {
       <TabTools>
         <Field label="From"><input type="date" value={f.from} onChange={(e) => set("from")(e.target.value)} /></Field>
         <Field label="To"><input type="date" value={f.to} onChange={(e) => set("to")(e.target.value)} /></Field>
-        <Field label="Branch"><Select value={f.branch_id} onChange={set("branch_id")} options={branches.options} placeholder="Any" /></Field>
-        <Field label="Department"><Select value={f.department_id} onChange={set("department_id")} options={departments.options} placeholder="Any" /></Field>
-        <Field label="Status"><Select value={f.status} onChange={set("status")} options={opts(DAY_STATUSES)} placeholder="Any" /></Field>
-        <Field label="Flag"><input value={f.flag} placeholder="e.g. missed_punch" onChange={(e) => set("flag")(e.target.value)} /></Field>
-        <Field label="Late"><Select value={f.late} onChange={set("late")} options={[{ value: "true", label: "Late only" }, { value: "false", label: "Not late" }]} placeholder="Any" /></Field>
-        <Field label="State"><Select value={f.state} onChange={set("state")} options={opts(["provisional", "finalised"])} placeholder="Any" /></Field>
       </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>

@@ -89,7 +89,7 @@ export default function Today() {
             </div>
           </Card>
           <Card title="Today's punches" pad={false}>
-            <Table
+            <Table fill={false}
               rows={d.punches}
               empty="No punches yet today."
               cols={[

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Button, Card, Code, ErrorBox, Field, fmtDate, Icon, Modal, PageHead, Pill, ReasonDialog, Select, Skeleton, Table, TabTools } from "@/components/ui";
+import { Button, Card, Code, ErrorBox, Field, fmtDate, Icon, Modal, PageHead, Pill, ReasonDialog, Skeleton, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi, useCan } from "@/lib/hooks";
 
@@ -26,8 +26,7 @@ const say = (m: Record<string, string>, k?: string) => (k ? m[k] ?? k.replace(/_
 export default function Breaks() {
   const can = useCan();
   const manage = can("attendance.shift.manage");
-  const [state, setState] = useState("active");
-  const list = useApi<{ items: Tpl[] }>("/attendance/break-templates", { state });
+  const list = useApi<{ items: Tpl[] }>("/attendance/break-templates");
   const sets = useApi<{ items: PolicySet[] }>(can("attendance.policy.manage") || can("attendance.day.view") ? "/attendance/policy-sets" : null);
   const live = (sets.data?.items ?? []).filter((s) => s.state === "active");
   const [creating, setCreating] = useState(false);
@@ -37,13 +36,10 @@ export default function Breaks() {
       <PageHead title="Breaks">
         {manage && <Button kind="main" icon="add" onClick={() => setCreating(true)}>New break template</Button>}
       </PageHead>
-      <TabTools>
-        <Select value={state} onChange={setState} options={[{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]} placeholder="Any state" />
-      </TabTools>
       <div className="stack">
         <ErrorBox error={list.error} />
         <Card pad={false}>
-          <Table
+          <Table fill={false}
             rows={list.data?.items}
             onRow={manage ? setSel : undefined}
             empty="No break templates yet. A shift without any uses its policy set's break."
@@ -54,7 +50,7 @@ export default function Breaks() {
               { h: "Window", c: (b) => (b.window_start ? `${t(b.window_start)}–${t(b.window_end ?? "")}` : <span className="muted">Any time</span>) },
               { h: "Paid", c: (b) => <Pill value={b.paid ? "paid" : "unpaid"} /> },
               { h: "Used by", c: (b) => (b.shifts.length ? b.shifts.join(", ") : <span className="muted">No shift</span>) },
-              { h: "State", c: (b) => <Pill value={b.state} /> },
+              { h: "State", c: (b) => <Pill value={b.state} />, filter: ["active"] },
             ]}
           />
         </Card>

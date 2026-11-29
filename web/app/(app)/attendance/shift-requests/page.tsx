@@ -1,14 +1,13 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
 import { shiftAsk, ShiftRequest } from "@/app/portal/ShiftRequests";
 
 // Shift change and swap requests from the team (SW2, SW3). One approval of a swap changes both rosters (ATQ-12).
 export default function ShiftRequests() {
-  const [state, setState] = useState("pending");
-  const list = useApi<{ items: (ShiftRequest & { created_at: string })[] }>("/attendance/shift-requests", { state });
+  const list = useApi<{ items: (ShiftRequest & { created_at: string })[] }>("/attendance/shift-requests");
   const act = useAction();
   const [rejecting, setRejecting] = useState<ShiftRequest | null>(null);
   const decide = (r: ShiftRequest, to: "approve" | "reject", reason?: string) =>
@@ -21,9 +20,6 @@ export default function ShiftRequests() {
   return (
     <>
       <PageHead title="Shift requests" />
-      <TabTools>
-        <Select value={state} onChange={setState} options={["pending", "approved", "rejected", "withdrawn"].map((s) => ({ value: s, label: s }))} placeholder="Any state" />
-      </TabTools>
       <ErrorBox error={list.error ?? (rejecting ? null : act.error)} />
       <Card pad={false}>
         <Table
@@ -35,7 +31,7 @@ export default function ShiftRequests() {
             { h: "Request", c: (r) => shiftAsk(r) },
             { h: "Reason", c: (r) => r.reason },
             { h: "Raised", c: (r) => fmtTime(r.created_at) },
-            { h: "State", c: (r) => <><Pill value={r.state} />{r.decision_reason && <div className="muted small">{r.decision_reason}</div>}</> },
+            { h: "State", c: (r) => <><Pill value={r.state} />{r.decision_reason && <div className="muted small">{r.decision_reason}</div>}</>, filter: ["pending"] },
             {
               h: "",
               right: true,

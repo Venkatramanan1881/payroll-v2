@@ -69,6 +69,35 @@ impl HalfSession {
     }
 }
 
+/// A fixed or flexible shift's own full-day break, set like a half-day session's break. When set it replaces
+/// the shift's named breaks and the policy set's break.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DayBreak {
+    pub break_kind: SessionBreak,
+    #[serde(default)]
+    pub break_minutes: u32,
+    #[serde(default)]
+    pub break_start: Option<NaiveTime>,
+    #[serde(default)]
+    pub break_end: Option<NaiveTime>,
+}
+
+/// A session or day break fits `start`–`end`: none has no minutes; flexible is shorter than the span; fixed
+/// lies inside it and its minutes are its window's length.
+fn break_fits(kind: SessionBreak, minutes: u32, bs: Option<NaiveTime>, be: Option<NaiveTime>, start: NaiveTime, end: NaiveTime) -> bool {
+    let span = after(start, end);
+    match (kind, bs, be) {
+        (SessionBreak::None, None, None) => minutes == 0,
+        (SessionBreak::Flexible, None, None) => minutes > 0 && (minutes as i64) < span,
+        (SessionBreak::Fixed, Some(bs), Some(be)) => {
+            let (o1, o2) = (after(start, bs), after(start, be));
+            0 <= o1 && o1 < o2 && o2 <= span && o2 - o1 == minutes as i64 && (minutes as i64) < span
+        }
+        _ => false,
+    }
+}
+
 /// The dated part of a shift (one shift version). Defaults are AC-AT-01.2.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -92,6 +121,8 @@ pub struct ShiftTimes {
     pub half_day_time: Option<NaiveTime>,
     /// [session 1, session 2] for half days; when set they replace `half_day_point`.
     pub half_sessions: Option<[HalfSession; 2]>,
+    /// The shift's own full-day break (fixed and flexible shifts); None = named breaks or the policy set's break.
+    pub day_break: Option<DayBreak>,
     /// Named breaks (BK-09); the API sets these from `break_ids`, never from the body.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breaks: Vec<NamedBreak>,
@@ -134,6 +165,7 @@ impl Default for ShiftTimes {
             half_day_point: HalfDayPoint::Middle,
             half_day_time: None,
             half_sessions: None,
+            day_break: None,
             breaks: Vec::new(),
         }
     }
@@ -206,6 +238,15 @@ impl ShiftTimes {
         if self.kind == ShiftKind::Split && !self.breaks.is_empty() {
             e.push(("break_ids", "invalid_value", "A split shift's gap is its break; named breaks are for other shifts".into()));
         }
+        if let Some(x) = &self.day_break {
+            if self.kind == ShiftKind::Split {
+                e.push(("day_break", "invalid_value", "A split shift's gap is its break".into()));
+            } else if !self.breaks.is_empty() {
+                e.push(("day_break", "invalid_value", "Choose either the shift's own break or break templates, not both".into()));
+            } else if !break_fits(x.break_kind, x.break_minutes, x.break_start, x.break_end, self.start_time, self.end_time) {
+                e.push(("day_break", "invalid_value", "No break: no minutes. Flexible: minutes shorter than the shift. Fixed: a start and end inside the shift".into()));
+            }
+        }
         if (self.half_day_point == HalfDayPoint::FixedTime) != self.half_day_time.is_some() {
             e.push(("half_day_time", "invalid_value", "Give a half-day time only with the fixed-time split point".into()));
         }
@@ -224,17 +265,7 @@ impl ShiftTimes {
             }
             for (i, x) in hs.iter().enumerate() {
                 let f = if i == 0 { "half_sessions[0]" } else { "half_sessions[1]" };
-                let span = after(x.start, x.end);
-                let ok = match (x.break_kind, x.break_start, x.break_end) {
-                    (SessionBreak::None, None, None) => x.break_minutes == 0,
-                    (SessionBreak::Flexible, None, None) => x.break_minutes > 0 && (x.break_minutes as i64) < span,
-                    (SessionBreak::Fixed, Some(bs), Some(be)) => {
-                        let (o1, o2) = (after(x.start, bs), after(x.start, be));
-                        0 <= o1 && o1 < o2 && o2 <= span && o2 - o1 == x.break_minutes as i64 && (x.break_minutes as i64) < span
-                    }
-                    _ => false,
-                };
-                if !ok {
+                if !break_fits(x.break_kind, x.break_minutes, x.break_start, x.break_end, x.start, x.end) {
                     e.push((f, "invalid_value", "No break: no minutes. Flexible: minutes shorter than the session. Fixed: a start and end inside the session".into()));
                 }
             }

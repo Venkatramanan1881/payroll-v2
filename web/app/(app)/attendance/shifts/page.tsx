@@ -1,11 +1,11 @@
 "use client";
-import Link from "next/link";
 import { useState } from "react";
 import { Button, Card, Code, ErrorBox, Field, fmtDate, Icon, Modal, MultiSelect, PageHead, Pill, ReasonDialog, Select, Table } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches } from "@/lib/lookups";
 import { hhmm, toTime } from "../_shared";
+import { NewTemplate } from "../breaks/NewTemplate";
 
 type Times = Record<string, any>;
 type Shift = { id: string; code: string; name: string; branch_ids: string[]; state: string; version: number; current: (Times & { valid_from: string }) | null };
@@ -14,30 +14,35 @@ type Shift = { id: string; code: string; name: string; branch_ids: string[]; sta
 const DEFAULT_TIMES: Times = {
   kind: "fixed", start_time: "09:00", end_time: "18:00", is_night: false, night_date_rule: "start_date", required_minutes: 480,
   window_before_min: 180, window_after_min: 360, flex_earliest: "", flex_latest: "", core_start: "", core_end: "",
-  break_kind: "", break_start: "", break_end: "", half_day_point: "middle", half_day_time: "", break_ids: [], half_sessions: null,
+  break_kind: "", break_start: "", break_end: "", half_day_point: "middle", half_day_time: "", break_ids: [], half_sessions: null, day_break: null,
 };
-type Ses = { start: string; end: string; break_kind: "none" | "fixed" | "flexible"; break_minutes: number; break_start: string; break_end: string };
+/** A session's or the whole day's own break. */
+type OwnBreak = { break_kind: "none" | "fixed" | "flexible"; break_minutes: number; break_start: string; break_end: string };
+type Ses = { start: string; end: string } & OwnBreak;
+const NO_BREAK: OwnBreak = { break_kind: "none", break_minutes: 0, break_start: "", break_end: "" };
 const toMin = (v: string) => (v ? +v.slice(0, 2) * 60 + +v.slice(3, 5) : 0);
 const fromMin = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const span = (a: string, b: string) => (toMin(b) - toMin(a) + 1440) % 1440;
 const hrs = (m: number) => `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} m` : ""}`;
 /** A fixed break's minutes are its window's length. */
-const sesMinutes = (x: Ses) => (x.break_kind === "fixed" ? span(x.break_start, x.break_end) : x.break_kind === "flexible" ? x.break_minutes : 0);
+const sesMinutes = (x: OwnBreak) =>(x.break_kind === "fixed" ? span(x.break_start, x.break_end) : x.break_kind === "flexible" ? x.break_minutes : 0);
 /** Two halves split at `at` (default the middle), no breaks. */
 const splitSessions = (t: Times, at?: string): Ses[] => {
   const mid = at || fromMin(toMin(t.start_time) + Math.floor(span(t.start_time, t.end_time) / 2));
   const blank = { break_kind: "none" as const, break_minutes: 0, break_start: "", break_end: "" };
   return [{ start: t.start_time, end: mid, ...blank }, { start: mid, end: t.end_time, ...blank }];
 };
-const sessionsBody = (xs: Ses[]) =>
-  xs.map((x) => ({
-    start: toTime(x.start), end: toTime(x.end), break_kind: x.break_kind, break_minutes: sesMinutes(x),
-    break_start: x.break_kind === "fixed" ? toTime(x.break_start) : null, break_end: x.break_kind === "fixed" ? toTime(x.break_end) : null,
-  }));
+const breakBody = (x: OwnBreak) => ({
+  break_kind: x.break_kind, break_minutes: sesMinutes(x),
+  break_start: x.break_kind === "fixed" ? toTime(x.break_start) : null, break_end: x.break_kind === "fixed" ? toTime(x.break_end) : null,
+});
+const sessionsBody = (xs: Ses[]) => xs.map((x) => ({ start: toTime(x.start), end: toTime(x.end), ...breakBody(x) }));
+const ownBreakText = (b: OwnBreak) =>
+  b.break_kind === "fixed" ? `Fixed ${hhmm(b.break_start)}–${hhmm(b.break_end)}` : b.break_kind === "flexible" ? `Flexible ${b.break_minutes} min` : "No break";
 type Brk = { id: string; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null };
 const brkText = (b: Brk) => `${b.minutes} min, ${b.paid ? "paid" : "unpaid"}${b.window_start ? `, ${hhmm(b.window_start)}–${hhmm(b.window_end)}` : ""}`;
 const breakCell = (v: Times | null | undefined) =>
-  v?.break_kind ? `Gap ${hhmm(v.break_start)}–${hhmm(v.break_end)}` : v?.breaks?.length ? v.breaks.map((b: Brk) => b.code).join(", ") : <span className="muted">From policy set</span>;
+  v?.break_kind ? `Gap ${hhmm(v.break_start)}–${hhmm(v.break_end)}` : v?.day_break ? ownBreakText(v.day_break) : v?.breaks?.length ? v.breaks.map((b: Brk) => b.code).join(", ") : "No break";
 const TIME_KEYS = ["start_time", "end_time", "flex_earliest", "flex_latest", "core_start", "core_end", "break_start", "break_end", "half_day_time"];
 const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: LABEL[x] ?? x.replace(/_/g, " ") }));
 const LABEL: Record<string, string> = {
@@ -58,7 +63,9 @@ const timesBody = (t: Times) =>
       k,
       TIME_KEYS.includes(k) ? toTime(t[k])
         : k === "break_kind" ? (t.kind === "split" && t[k]) || null
-        : k === "break_ids" ? (t.kind === "split" ? [] : t[k])
+        : k === "break_ids" ? (t.kind === "split" || t.day_break ? [] : t[k])
+        // No own break and no templates means no break: a shift never falls back to the policy set's break.
+        : k === "day_break" ? (t.kind === "split" ? null : t.day_break ? breakBody(t.day_break) : t.break_ids?.length ? null : breakBody(NO_BREAK))
         : k === "half_day_point" ? (t.kind === "split" ? "break_start" : "middle")
         : k === "half_day_time" ? null
         : k === "half_sessions" ? (t.kind === "fixed" ? sessionsBody(halvesOf(t)) : null)
@@ -69,6 +76,7 @@ const fromVersion = (v: Times | null) => {
   if (!v) return { ...DEFAULT_TIMES };
   const t: Times = Object.fromEntries(Object.keys(DEFAULT_TIMES).map((k) => [k, TIME_KEYS.includes(k) ? hhmm(v[k]) : k === "break_ids" ? (v.breaks ?? []).map((b: Brk) => b.id) : v[k] ?? ""]));
   t.half_sessions = null;
+  t.day_break = v.day_break ? { ...v.day_break, break_start: hhmm(v.day_break.break_start), break_end: hhmm(v.day_break.break_end) } : null;
   // Older versions split at a set time: keep that split as the two halves.
   if (!v.half_sessions && v.kind === "fixed" && v.half_day_point === "fixed_time") t.half_sessions = splitSessions(t, hhmm(v.half_day_time));
   if (v.half_sessions) {
@@ -88,21 +96,16 @@ function Chips({ value, onChange, options }: { value: string; onChange: (v: stri
   );
 }
 
-/** One half-day session: its hours and its own break. */
-/** A half's name from when it starts: the time says which half it is. */
-const partOfDay = (v: string) => {
-  const h = toMin(v) / 60;
-  return h >= 5 && h < 12 ? "Morning" : h >= 12 && h < 17 ? "Afternoon" : h >= 17 && h < 21 ? "Evening" : "Night";
-};
-const halfName = (x: Ses) => `${partOfDay(x.start)} half`;
+const halfName = (i: number) => `Session ${i + 1}`;
 
-function SessionEditor({ x, set }: { x: Ses; set: (x: Ses) => void }) {
+/** One half-day session: its hours and its own break. */
+function SessionEditor({ x, i, set }: { x: Ses; i: number; set: (x: Ses) => void }) {
   const f = (k: keyof Ses) => (v: any) => set({ ...x, [k]: v });
   const work = span(x.start, x.end) - sesMinutes(x);
   return (
     <div className="card" style={{ padding: 14 }}>
       <div className="spread" style={{ marginBottom: 10 }}>
-        <b>{halfName(x)}</b>
+        <b>{halfName(i)}</b>
         <span className="muted small">{work > 0 ? hrs(work) : "—"} to work</span>
       </div>
       <div className="grid2">
@@ -111,18 +114,25 @@ function SessionEditor({ x, set }: { x: Ses; set: (x: Ses) => void }) {
       </div>
       <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
         <Chips value={x.break_kind} onChange={(v) => f("break_kind")(v)} options={[["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"]]} />
-        {x.break_kind === "flexible" && (
-          <Field label="Minutes"><input type="number" min={1} value={x.break_minutes} onChange={(e) => f("break_minutes")(Number(e.target.value))} style={{ width: 100 }} /></Field>
-        )}
-        {x.break_kind === "fixed" && (
-          <>
-            <Field label="Break from"><input type="time" value={x.break_start} onChange={(e) => f("break_start")(e.target.value)} /></Field>
-            <Field label="Break to"><input type="time" value={x.break_end} onChange={(e) => f("break_end")(e.target.value)} /></Field>
-          </>
-        )}
+        <BreakTimes x={x} set={(b) => set({ ...x, ...b })} />
       </div>
     </div>
   );
+}
+
+/** The minutes of a flexible break, or the window of a fixed one. */
+function BreakTimes({ x, set }: { x: OwnBreak; set: (x: OwnBreak) => void }) {
+  const f = (k: keyof OwnBreak) => (v: any) => set({ ...x, [k]: v });
+  if (x.break_kind === "flexible")
+    return <Field label="Minutes"><input type="number" min={1} value={x.break_minutes} onChange={(e) => f("break_minutes")(Number(e.target.value))} style={{ width: 100 }} /></Field>;
+  if (x.break_kind === "fixed")
+    return (
+      <>
+        <Field label="Break from"><input type="time" value={x.break_start} onChange={(e) => f("break_start")(e.target.value)} /></Field>
+        <Field label="Break to"><input type="time" value={x.break_end} onChange={(e) => f("break_end")(e.target.value)} /></Field>
+      </>
+    );
+  return null;
 }
 
 // A fixed or split shift that ends at or before it starts runs past midnight.
@@ -132,21 +142,28 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
   const f = (k: string) => (v: any) => set(withNight({ ...t, [k]: v }));
   const brks = useApi<{ items: Brk[] }>("/attendance/break-templates", { state: "active" });
   const ids: string[] = t.break_ids ?? [];
+  const [newTpl, setNewTpl] = useState(false);
   const time = (k: string, label: string) => (
     <Field label={label} name={k} error={error}>
       <input type="time" value={t[k] ?? ""} onChange={(e) => f(k)(e.target.value)} />
     </Field>
   );
-  const num = (k: string, label: string) => (
+  // Stored in minutes, entered in hours.
+  const hours = (k: string, label: string) => (
     <Field label={label} name={k} error={error}>
-      <input type="number" value={t[k]} onChange={(e) => f(k)(Number(e.target.value))} />
+      <input type="number" step={0.5} min={0} value={t[k] / 60} onChange={(e) => f(k)(Math.round(Number(e.target.value) * 60))} />
     </Field>
   );
+  // The full-day break: none, the shift's own (like a half-day session's), or break templates.
+  const mode: string = t._mode ?? (t.day_break ? t.day_break.break_kind : ids.length ? "templates" : "none");
+  const pickMode = (m: string) =>
+    set(m === "templates" ? { ...t, _mode: m, day_break: null }
+      : { ...t, _mode: m, day_break: { break_minutes: 60, break_start: "13:00", break_end: "14:00", ...t.day_break, break_kind: m } });
   const flexible = t.kind === "flexible" || t.kind === "flexible_core";
   const halves = halvesOf(t);
   const sessionErrors = ["half_sessions", "half_sessions[0]", "half_sessions[1]"].map((k, i) => {
     const msg = error?.field?.(k);
-    return msg ? <small key={k} className="err">{i ? `${halfName(halves[i - 1])}: ` : ""}{msg}</small> : null;
+    return msg ? <small key={k} className="err">{i ? `${halfName(i - 1)}: ` : ""}{msg}</small> : null;
   });
 
   return (
@@ -193,18 +210,28 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
             </div>
           </div>
         ) : (
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+              <Chips value={mode} onChange={pickMode}
+                options={[["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"], ["templates", "Break templates"]]} />
+              {t.day_break && <BreakTimes x={t.day_break} set={(b) => set({ ...t, day_break: b })} />}
+            </div>
+            {error?.field?.("day_break") && <small className="err">{error.field("day_break")}</small>}
+            {mode === "templates" && (
           <Field label="" name="break_ids" error={error}>
             <div className="chips">
-              <button type="button" className={`chip${ids.length ? "" : " on"}`} onClick={() => set({ ...t, break_ids: [] })}>Policy set break</button>
               {(brks.data?.items ?? []).map((b) => (
                 <button key={b.id} type="button" className={`chip${ids.includes(b.id) ? " on" : ""}`} title={brkText(b)}
                   onClick={() => set({ ...t, break_ids: ids.includes(b.id) ? ids.filter((x) => x !== b.id) : [...ids, b.id] })}>
                   {b.name} · {b.minutes} min
                 </button>
               ))}
-              <Link href="/attendance/breaks" className="chip">+ Template</Link>
+              <button type="button" className="chip" onClick={() => setNewTpl(true)}>+ Template</button>
             </div>
           </Field>
+            )}
+            {newTpl && <NewTemplate onClose={() => setNewTpl(false)} onDone={(b) => { brks.reload(); set({ ...t, _mode: "templates", day_break: null, break_ids: [...ids, b.id] }); }} />}
+          </div>
         )}
       </div>
 
@@ -214,7 +241,7 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
           <div className="stack" style={{ gap: 12 }}>
             {sessionErrors}
             {halves.map((x, i) => (
-              <SessionEditor key={i} x={x} set={(nx) => set({ ...t, half_sessions: halves.map((y, j) => (j === i ? nx : y)) })} />
+              <SessionEditor key={i} x={x} i={i} set={(nx) => set({ ...t, half_sessions: halves.map((y, j) => (j === i ? nx : y)) })} />
             ))}
           </div>
         </div>
@@ -223,8 +250,8 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
       <details className="form-section">
         <summary className="small muted" style={{ cursor: "pointer" }}>Punch window</summary>
         <div className="grid2" style={{ marginTop: 12 }}>
-          {num("window_before_min", "Minutes before start")}
-          {num("window_after_min", "Minutes after end")}
+          {hours("window_before_min", "Hours before start")}
+          {hours("window_after_min", "Hours after end")}
         </div>
       </details>
     </>
@@ -504,7 +531,7 @@ function ImportShifts({ onClose, onDone }: { onClose: () => void; onDone: () => 
           </label>
         </div>
         <p className="muted small">
-          One shift per row. kind: fixed, flexible, flexible_core or split. branches and break_templates: codes separated by ; (blank = all branches / policy set break).
+          One shift per row. kind: fixed, flexible, flexible_core or split. branches and break_templates: codes separated by ; (blank = all branches / no break).
           Flexible shifts need flex_earliest and flex_latest; split shifts need gap_start and gap_end. valid_from blank = today. From Excel, use Save as → CSV.
         </p>
         {bad && <div className="alert error">{bad}</div>}

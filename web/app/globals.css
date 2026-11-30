@@ -38,7 +38,7 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 .rail { position: sticky; top: 0; height: 100vh; background: var(--rail); border-right: 1px solid var(--rail-border);
   display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; z-index: 30; backdrop-filter: blur(12px); }
 .logo { width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; flex: none; border: 0; cursor: pointer;
-  background: var(--logo-bg); color: var(--logo-fg); font: 700 16px/1 inherit; font-family: inherit; letter-spacing: -0.02em; }
+  background: var(--logo-bg); color: var(--logo-fg); font-family: inherit; font-size: 16px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
 .rail-sep { width: 32px; height: 1px; background: var(--divider); margin: 6px 0; }
 .rail-group { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
 .rail-group.bottom { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--divider); }
@@ -81,7 +81,7 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
   background: var(--badge-bg); color: var(--badge-fg); font-size: 10px; font-weight: 700; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
 .menu-wrap { position: relative; }
 .menu-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--ghost-border);
-  background: var(--btn-bg); color: var(--text); font: 500 12px inherit; font-family: inherit; cursor: pointer; max-width: 220px; }
+  background: var(--btn-bg); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; max-width: 220px; }
 .menu-btn:hover { background: var(--input); }
 .menu-btn .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu { position: absolute; right: 0; top: calc(100% + 8px); width: 260px; padding: 8px; z-index: 60; box-shadow: 0 16px 48px rgba(0,0,0,.28); }
@@ -91,7 +91,7 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 .menu label { display: block; padding: 10px 10px 4px; font-size: 11px; font-weight: 500; color: var(--muted); }
 .menu select { margin: 0 10px; width: calc(100% - 20px); min-height: 32px; padding: 5px 9px; font-size: 12px; }
 .menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none;
-  color: var(--label); font: 12px inherit; font-family: inherit; text-align: left; cursor: pointer; }
+  color: var(--label); font-family: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .menu-item:hover { background: var(--input); color: var(--text); text-decoration: none; }
 .menu-item .ms { font-size: 16px; }
 .menu-sep { height: 1px; background: var(--divider); margin: 6px 0; }
@@ -120,7 +120,7 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 
 /* Buttons: primary pill, secondary bordered */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 8px;
-  font: 500 13px inherit; font-family: inherit; cursor: pointer; border: 1px solid var(--ghost-border); background: var(--btn-bg); color: var(--text); white-space: nowrap; flex: none;
+  font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; border: 1px solid var(--ghost-border); background: var(--btn-bg); color: var(--text); white-space: nowrap; flex: none;
   transition: background-color .15s, transform .16s cubic-bezier(.16,1,.3,1), box-shadow .16s; }
 .btn:hover:not(:disabled) { background: var(--input); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -138,6 +138,7 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 .field.wide { grid-column: 1 / -1; }
 .field > span { font-size: 12px; font-weight: 500; color: var(--label); }
 .field .err { color: var(--bad); font-size: 12px; }
+button { font-family: inherit; }
 input, select, textarea { font: inherit; font-size: 14px; color: var(--text); background: var(--input); border: 1px solid transparent; border-radius: 8px;
   padding: 8px 12px; min-height: 38px; width: 100%; outline: none; transition: box-shadow .15s, background-color .15s; }
 input:hover:not(:disabled):not(:focus), select:hover:not(:disabled):not(:focus), textarea:hover:not(:disabled):not(:focus) { background: var(--input-hover); }
@@ -337,8 +338,6 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .bars { display: grid; gap: 14px; }
 .bars .spread { margin-bottom: 6px; }
-.bar { height: 8px; border-radius: 999px; background: var(--input); overflow: hidden; }
-.bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 @media (max-width: 767px) { .halves { grid-template-columns: 1fr; } }
 .kpis4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 
@@ -623,11 +622,6 @@ td:hover > .rcell { border-color: var(--accent); }
 .theme-preview.light i { background: #ffffff; border: 1px solid #e6e6e6; }
 
 /* Overview dashboard */
-.trend { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; align-items: end; }
-.trend-col { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: default; }
-.trend-track { width: 100%; max-width: 36px; height: 140px; display: flex; align-items: flex-end; border-radius: 4px 4px 0 0; background: var(--tint); }
-.trend-track span { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent); min-height: 2px; }
-.trend-col:hover .trend-track span { filter: brightness(1.15); }
 .dash-list { display: grid; gap: 6px; }
 .dash-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
 .dash-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; color: var(--text); border: 1px solid var(--border); }

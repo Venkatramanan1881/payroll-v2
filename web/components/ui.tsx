@@ -976,26 +976,23 @@ export const fmtDate = (d?: string | null) => (d ? new Date(d.length === 10 ? d 
 export const fmtTime = (d?: string | null) => (d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 export const mins = (m?: number | null) => (m == null ? "—" : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`);
 
-/** Horizontal bars, one per label, scaled to the largest value. */
-export function Bars({ title, items, empty = "No employees yet." }: { title: string; items: { label: string; value: number }[]; empty?: string }) {
-  const max = Math.max(1, ...items.map((i) => i.value));
+/** A titled row of stat cards, one per label. */
+export function CountCards({ title, items, empty = "No employees yet." }: { title: string; items: { label: React.ReactNode; value: React.ReactNode; key?: string }[]; empty?: string }) {
   return (
-    <Card title={title}>
+    <section>
+      <h3 style={{ margin: "4px 0 10px" }}>{title}</h3>
       {items.length ? (
-        <div className="bars">
-          {items.map((i) => (
-            <div key={i.label}>
-              <div className="spread small">
-                <span className="muted">{i.label}</span>
-                <b>{i.value}</b>
-              </div>
-              <div className="bar"><span style={{ width: `${Math.max(4, (i.value / max) * 100)}%` }} /></div>
+        <div className="grid3 kpis4">
+          {items.map((i, n) => (
+            <div key={i.key ?? n} className="card kpi">
+              <div className="kpi-top"><span>{i.label}</span></div>
+              <div className="v">{i.value}</div>
             </div>
           ))}
         </div>
       ) : (
         <p className="muted small">{empty}</p>
       )}
-    </Card>
+    </section>
   );
 }

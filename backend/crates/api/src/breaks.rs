@@ -1,7 +1,8 @@
 //! Break templates BT1–BT4 (BK-09 named breaks): reusable breaks attached to shift versions.
-//! A template's rule (paid, minutes, window) is fixed once saved; only its code, name and state change.
+//! A template no shift version uses can be edited in full; once used, only its name and state change, so past days
+//! recalculate the same.
 
-use crate::ctx::Ctx;
+use crate::ctx::{if_match, stale, Ctx};
 use crate::employees::{bad_param, employee_response, query_pairs};
 use crate::error::{parse, ApiResult, Body};
 use crate::org::{item, patch as org_patch, set_state, Kind, ITEM};
@@ -34,7 +35,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
     }
     // With the shifts whose version in force today uses each template.
     let items: Value = sqlx::query_scalar(&format!(
-        "SELECT coalesce(jsonb_agg({ITEM} || jsonb_build_object('shifts', (
+        "SELECT coalesce(jsonb_agg({ITEM} || jsonb_build_object('used', EXISTS (SELECT 1 FROM app.shift_version_breaks x WHERE x.break_template_id = t.id), 'shifts', (
              SELECT coalesce(jsonb_agg(DISTINCT s.code), '[]') FROM app.shift_version_breaks sb
              JOIN app.shift_versions v ON v.id = sb.shift_version_id JOIN app.shifts s ON s.id = v.shift_id
              WHERE sb.break_template_id = t.id AND v.id = (SELECT w.id FROM app.shift_versions w WHERE w.shift_id = s.id
@@ -69,6 +70,80 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
         return Ok(employee_response(StatusCode::from_u16(s).unwrap_or(StatusCode::OK), b));
     }
     let n: New = parse(raw)?;
+    let (code, name) = check(&mut ctx, &n, None).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO app.break_templates (org_id, code, name, paid, minutes, window_start, window_end) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+    )
+    .bind(ctx.org_id)
+    .bind(code)
+    .bind(name)
+    .bind(n.paid)
+    .bind(n.minutes)
+    .bind(n.window_start)
+    .bind(n.window_end)
+    .fetch_one(&mut *ctx.tx)
+    .await?;
+    let doc = item(&mut ctx.tx, BREAK.table, id).await?;
+    ctx.audit(MANAGE, BREAK.target, id, None, Some(doc.clone()), None).await?;
+    ctx.idempotency_finish(&headers, 201, &doc).await?;
+    ctx.commit().await?;
+    Ok(employee_response(StatusCode::CREATED, doc))
+}
+
+// ---------- BT3 PATCH · BT4 deactivate / activate ----------
+
+/// A name-only body renames any template; a full body (as for create) edits a template no shift version uses.
+pub async fn patch(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
+    if raw.as_object().is_some_and(|m| m.keys().all(|k| k == "name")) {
+        return org_patch(ctx, &BREAK, id, headers, raw).await;
+    }
+    ctx.scope(MANAGE)?;
+    let expected = if_match(&headers)?;
+    let n: New = parse(raw)?;
+    let v: i32 = sqlx::query_scalar("SELECT row_version FROM app.break_templates WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *ctx.tx)
+        .await?
+        .ok_or_else(AppError::not_found)?;
+    if v != expected {
+        return Err(stale(v));
+    }
+    let used: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.shift_version_breaks WHERE break_template_id = $1)")
+        .bind(id)
+        .fetch_one(&mut *ctx.tx)
+        .await?;
+    if used {
+        return Err(AppError::conflict("in_use", "Break template in use", "A shift uses this template, so only its name can change. Make a new template instead.").into());
+    }
+    let (code, name) = check(&mut ctx, &n, Some(id)).await?;
+    let old = item(&mut ctx.tx, BREAK.table, id).await?;
+    sqlx::query(
+        "UPDATE app.break_templates SET code = $2, name = $3, paid = $4, minutes = $5, window_start = $6, window_end = $7,
+             row_version = row_version + 1 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(code)
+    .bind(name)
+    .bind(n.paid)
+    .bind(n.minutes)
+    .bind(n.window_start)
+    .bind(n.window_end)
+    .execute(&mut *ctx.tx)
+    .await?;
+    let new = item(&mut ctx.tx, BREAK.table, id).await?;
+    ctx.audit(MANAGE, BREAK.target, id, Some(old), Some(new.clone()), None).await?;
+    ctx.commit().await?;
+    Ok(employee_response(StatusCode::OK, new))
+}
+pub async fn deactivate(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
+    set_state(ctx, &BREAK, id, headers, raw, "inactive").await
+}
+pub async fn activate(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
+    set_state(ctx, &BREAK, id, headers, raw, "active").await
+}
+
+/// Checks a full template body; the code must be free in the org (other than `except`, the template being edited).
+async fn check(ctx: &mut Ctx, n: &New, except: Option<Uuid>) -> ApiResult<(String, String)> {
     let mut errs = Vec::new();
     let text = |v: &Option<String>, k: &str, errs: &mut Vec<FieldError>| match v.as_deref().map(str::trim) {
         Some(s) if !s.is_empty() => Some(s.to_string()),
@@ -89,7 +164,7 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
         _ => {}
     }
     let taken: bool = match &code {
-        Some(c) => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.break_templates WHERE lower(code) = lower($1))").bind(c).fetch_one(&mut *ctx.tx).await?,
+        Some(c) => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.break_templates WHERE lower(code) = lower($1) AND id IS DISTINCT FROM $2)").bind(c).bind(except).fetch_one(&mut *ctx.tx).await?,
         None => false,
     };
     if taken {
@@ -98,33 +173,5 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO app.break_templates (org_id, code, name, paid, minutes, window_start, window_end) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
-    )
-    .bind(ctx.org_id)
-    .bind(code)
-    .bind(name)
-    .bind(n.paid)
-    .bind(n.minutes)
-    .bind(n.window_start)
-    .bind(n.window_end)
-    .fetch_one(&mut *ctx.tx)
-    .await?;
-    let doc = item(&mut ctx.tx, BREAK.table, id).await?;
-    ctx.audit(MANAGE, BREAK.target, id, None, Some(doc.clone()), None).await?;
-    ctx.idempotency_finish(&headers, 201, &doc).await?;
-    ctx.commit().await?;
-    Ok(employee_response(StatusCode::CREATED, doc))
-}
-
-// ---------- BT3 PATCH (code, name only) · BT4 deactivate / activate ----------
-
-pub async fn patch(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
-    org_patch(ctx, &BREAK, id, headers, raw).await
-}
-pub async fn deactivate(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
-    set_state(ctx, &BREAK, id, headers, raw, "inactive").await
-}
-pub async fn activate(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
-    set_state(ctx, &BREAK, id, headers, raw, "active").await
+    Ok((code.unwrap_or_default(), name.unwrap_or_default()))
 }

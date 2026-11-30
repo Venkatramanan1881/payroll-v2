@@ -23,7 +23,7 @@ const SHIFT: Kind = Kind { table: "shifts", target: "shift", manage: MANAGE, cod
 
 /// Time columns of a shift version, in `ShiftTimes` order.
 const TIMES: &str = "kind, start_time, end_time, is_night, night_date_rule, required_minutes, window_before_min, window_after_min,
-    flex_earliest, flex_latest, core_start, core_end, break_kind, break_start, break_end, half_day_point, half_day_time, half_sessions";
+    flex_earliest, flex_latest, core_start, core_end, break_kind, break_start, break_end, half_day_point, half_day_time, half_sessions, day_break";
 
 /// The named breaks of shift version `v` (BK-09), in window order.
 const BREAKS: &str = "(SELECT coalesce(jsonb_agg(jsonb_build_object('id', bt.id, 'code', bt.code, 'name', bt.name, 'paid', bt.paid,

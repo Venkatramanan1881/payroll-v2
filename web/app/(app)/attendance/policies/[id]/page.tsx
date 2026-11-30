@@ -13,6 +13,10 @@ type Version = {
   author: { id: string; name: string } | null; submitted_at: string | null; decided_at: string | null; decision_reason: string | null;
 };
 type Schema = { properties: Record<string, SettingMeta>; "x-removed"?: { code: string; reason: string }[] };
+// Breaks live on the shift (own break or templates); the engine no longer reads the policy set's break settings (BK-01–09).
+// shortcut: the keys stay in the stored settings and schema (only hidden), remove them with a settings clean-up.
+const hideBreaks = (m?: Record<string, SettingMeta>) =>
+  m && Object.fromEntries(Object.entries(m).map(([k, x]) => [k, x["x-code"]?.startsWith("BK-") ? { ...x, when: () => false } : x]));
 
 export default function PolicySetDetail() {
   const { id } = useParams<{ id: string }>();
@@ -65,7 +69,7 @@ export default function PolicySetDetail() {
             ]}
           />
         </Card>
-        {sel && <VersionEditor key={sel} setId={id} vid={sel} meta={schema.data?.properties} manage={manage} approve={can("attendance.policy.approve")} onChanged={versions.reload} />}
+        {sel && <VersionEditor key={sel} setId={id} vid={sel} meta={hideBreaks(schema.data?.properties)} manage={manage} approve={can("attendance.policy.approve")} onChanged={versions.reload} />}
       </div>
       {ask === "rename" && <Rename set={set} onClose={() => setAsk(null)} onDone={reload} />}
       {ask === "new" && (

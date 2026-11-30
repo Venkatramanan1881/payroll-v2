@@ -5,7 +5,7 @@
 //! Period-end work (count- and minute-based penalties, LM-24, absconding, same-week compensation) is not here (BR-10).
 
 use crate::policy::*;
-use crate::shifts::{HalfDayPoint, HalfSession, NamedBreak, NightDateRule, SessionBreak, ShiftKind, ShiftTimes};
+use crate::shifts::{DayBreak, HalfDayPoint, HalfSession, NamedBreak, NightDateRule, SessionBreak, ShiftKind, ShiftTimes};
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Serialize;
 use uuid::Uuid;
@@ -470,12 +470,22 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     let mut extra_break = 0; // deducted on top of the gaps
     let mut early_from_break = 0;
     let named = d.shift.map(|sh| &sh.breaks[..]).unwrap_or(&[]);
+    // A half day keeps only its session's break; otherwise the shift's own full-day break. A fixed or flexible
+    // shift with neither its own break nor templates has no break: the policy set's break (BK-01–08) is not used.
+    let no_break = DayBreak { break_kind: SessionBreak::None, break_minutes: 0, break_start: None, break_end: None };
+    let own: Option<(DayBreak, bool)> = match half {
+        Some((_, x)) => Some((DayBreak { break_kind: x.break_kind, break_minutes: x.break_minutes, break_start: x.break_start, break_end: x.break_end }, false)),
+        None => d.shift.filter(|sh| sh.kind != ShiftKind::Split).and_then(|sh| sh.day_break.or(named.is_empty().then_some(no_break))).map(|b| (b, true)),
+    };
     let (excess, outside) = match span {
-        // A half day keeps only its session's break: fixed in its window, flexible anywhere, or none.
-        Some((st, _)) if half.is_some() => {
-            let x = half.expect("checked").1;
+        // The session's or shift's own break: fixed in its window, flexible anywhere, or none.
+        Some((st, _)) if own.is_some() => {
+            let (x, full_day) = own.expect("checked");
             let allowance = x.break_minutes as i64;
-            extra_break = (allowance - gap_total).max(0);
+            // Like the policy's fixed break, a full-day break is not taken from a day shorter than half the shift (E12).
+            if !full_day || gross > required / 2 {
+                extra_break = (allowance - gap_total).max(0);
+            }
             let outside = match (x.break_kind, x.break_start, x.break_end) {
                 (SessionBreak::Fixed, Some(a), Some(b)) => gaps.iter().any(|(p, q)| *p < in_shift(st, a) || *q > in_shift(st, b)),
                 _ => false,
@@ -486,39 +496,14 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         Some((st, _)) if !named.is_empty() && shift_break.is_none() => {
             let nb = match_named(&gaps, named, st);
             extra_break = -nb.paid;
-            if s.break_type == BreakType::FixedAutoDeduct && gross > required / 2 {
+            // An unpunched unpaid template is still deducted, except from a day under half the shift (E12).
+            if gross > required / 2 {
                 extra_break += nb.unpunched_unpaid;
             }
             (nb.excess, nb.outside)
         }
-        _ => {
-            let allowance = match shift_break {
-                Some((a, b)) => mins(a, b),
-                None => s.break_cap_minutes.unwrap_or(s.break_minutes) as i64,
-            };
-            if s.break_paid {
-                extra_break = -gap_total.min(s.break_minutes as i64);
-            } else if shift_break.is_none() {
-                match s.break_type {
-                    BreakType::None => {}
-                    // shortcut: the fixed break is deducted only from a day longer than half the required hours, so
-                    // a half day (E12) keeps its hours; revisit if a policy needs the break on every worked day.
-                    BreakType::FixedAutoDeduct if gross > required / 2 => extra_break = (s.break_minutes as i64 - gap_total).max(0),
-                    BreakType::FixedAutoDeduct => {}
-                    _ if gap_total == 0 && s.auto_deduct_unpunched && gross >= s.auto_deduct_after_hours.unwrap_or(0) as i64 * 60 => {
-                        extra_break = s.auto_deduct_minutes.unwrap_or(0) as i64
-                    }
-                    _ => {}
-                }
-            }
-            let excess = if matches!(s.break_type, BreakType::FixedAutoDeduct | BreakType::None) && shift_break.is_none() { 0 } else { (gap_total - allowance).max(0) };
-            let win = shift_break.or_else(|| Some((s.break_window_start?, s.break_window_end?)).zip(span).map(|((a, b), (st, _))| (in_shift(st, a), in_shift(st, b))));
-            let outside = match (s.break_type, win) {
-                (BreakType::Window, Some((a, b))) => gaps.iter().any(|(x, y)| *x < a || *y > b),
-                _ => false,
-            };
-            (excess, outside)
-        }
+        // A split shift's gap is its break; with no shift there is no break.
+        _ => (shift_break.map_or(0, |(a, b)| (gap_total - mins(a, b)).max(0)), false),
     };
     // BK-06: break taken beyond the allowance.
     if excess > 0 {
@@ -895,9 +880,14 @@ mod tests {
         h * 60 + m
     }
 
+    /// The default test shift with the 60-minute flexible lunch these cases were written against.
+    fn lunch() -> ShiftTimes {
+        ShiftTimes { day_break: Some(DayBreak { break_kind: SessionBreak::Flexible, break_minutes: 60, break_start: None, break_end: None }), ..ShiftTimes::default() }
+    }
+
     #[test]
     fn e1_e2_e6_e7_late_and_early_slabs() {
-        let (sh, s) = (ShiftTimes::default(), AtSettings::default());
+        let (sh, s) = (lunch(), AtSettings::default());
         let r = calculate(&day(&sh, &s, io((9, 8), Some((18, 0)))));
         assert_eq!((r.status, r.late_mark, r.late_minutes, r.late_grace_used, r.net_minutes), (Status::Present, false, 0, true, hm(7, 52)));
         let r = calculate(&day(&sh, &s, io((9, 25), Some((18, 0)))));
@@ -917,7 +907,7 @@ mod tests {
 
     #[test]
     fn e3_e4_e14_conversion_compensation_waiver() {
-        let sh = ShiftTimes::default();
+        let sh = lunch();
         let mut s = AtSettings { late_to_permission: ToPermission::Automatic, ..AtSettings::default() };
         let mut d = day(&sh, &s, io((9, 25), Some((18, 0))));
         d.overlays.permissions_left = 2;
@@ -935,7 +925,7 @@ mod tests {
 
     #[test]
     fn e8_hours_based_flexible() {
-        let sh = ShiftTimes { kind: ShiftKind::Flexible, flex_earliest: Some(NaiveTime::from_hms_opt(8, 0, 0).unwrap()), ..ShiftTimes::default() };
+        let sh = ShiftTimes { kind: ShiftKind::Flexible, flex_earliest: Some(NaiveTime::from_hms_opt(8, 0, 0).unwrap()), ..lunch() };
         let mut s = AtSettings::default();
         let r = calculate(&day(&sh, &s, io((10, 15), Some((18, 30)))));
         assert_eq!((r.net_minutes, r.status, r.late_mark, r.early_mark, r.deduction_days), (hm(7, 15), Status::HalfDay, false, false, 0.5));
@@ -946,7 +936,7 @@ mod tests {
 
     #[test]
     fn e9_e10_e12_e16_overlays() {
-        let (sh, s) = (ShiftTimes::default(), AtSettings::default());
+        let (sh, s) = (lunch(), AtSettings::default());
         // E9: permission 16:00–18:00, out 16:02.
         let mut d = day(&sh, &s, io((9, 0), Some((16, 2))));
         d.overlays.permissions = vec![(at(16, 0), at(18, 0))];
@@ -958,7 +948,7 @@ mod tests {
         let r = calculate(&d);
         assert_eq!((r.status, r.late_minutes, r.late_mark), (Status::Present, 25, true));
         // E12: first-half leave, half point fixed at 14:00, in 14:20 → 20 late, a late mark; half day leave + half present.
-        let sh12 = ShiftTimes { half_day_point: HalfDayPoint::FixedTime, half_day_time: Some(NaiveTime::from_hms_opt(14, 0, 0).unwrap()), ..ShiftTimes::default() };
+        let sh12 = ShiftTimes { half_day_point: HalfDayPoint::FixedTime, half_day_time: Some(NaiveTime::from_hms_opt(14, 0, 0).unwrap()), ..lunch() };
         let mut d = day(&sh12, &s, io((14, 20), Some((18, 0))));
         d.overlays.half_leave = Some(HalfLeave::FirstHalf);
         let r = calculate(&d);
@@ -996,7 +986,7 @@ mod tests {
 
     #[test]
     fn e17_costed_to_branch_and_cleaning() {
-        let (sh, s) = (ShiftTimes::default(), AtSettings::default());
+        let (sh, s) = (lunch(), AtSettings::default());
         let b = Uuid::from_u128(7);
         let mut ps = io((9, 0), Some((18, 0)));
         ps.iter_mut().for_each(|x| x.branch = Some(b));
@@ -1096,6 +1086,46 @@ mod tests {
     }
 
     #[test]
+    fn day_break_on_the_shift() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let s = AtSettings::default();
+        let run = |b: DayBreak, ps: &[(u32, u32)]| {
+            let sh = ShiftTimes { day_break: Some(b), ..ShiftTimes::default() }; // 09:00–18:00, 8 h
+            let dirs = [Dir::In, Dir::Out];
+            calculate(&day(&sh, &s, ps.iter().enumerate().map(|(i, &(h, m))| p(at(h, m), dirs[i % 2])).collect()))
+        };
+        let fixed = DayBreak { break_kind: SessionBreak::Fixed, break_minutes: 60, break_start: Some(t(13, 0)), break_end: Some(t(14, 0)) };
+        // Fixed 13:00–14:00 taken as set: 8 h, nothing over.
+        let r = run(fixed, &[(9, 0), (13, 0), (14, 0), (18, 0)]);
+        assert_eq!((r.status, r.net_minutes), (Status::Present, 480));
+        assert!(!r.rules.iter().any(|x| x.0 == "BK-06"));
+        // Not punched at all: the hour is still deducted.
+        assert_eq!(run(fixed, &[(9, 0), (18, 0)]).net_minutes, 480);
+        // Taken 11:00–12:00, outside its window: flagged.
+        assert!(run(fixed, &[(9, 0), (11, 0), (12, 0), (18, 0)]).flags.contains(&BREAK_OUTSIDE_WINDOW));
+        // Flexible 30 minutes, 45 taken: 15 over (BK-06).
+        let flexible = DayBreak { break_kind: SessionBreak::Flexible, break_minutes: 30, break_start: None, break_end: None };
+        let r = run(flexible, &[(9, 0), (12, 0), (12, 45), (18, 0)]);
+        assert_eq!(r.net_minutes, 540 - 45);
+        assert!(r.rules.iter().any(|x| x.0 == "BK-06"));
+        // No break: a straight 9 hours counts in full.
+        let none = DayBreak { break_kind: SessionBreak::None, break_minutes: 0, break_start: None, break_end: None };
+        assert_eq!(run(none, &[(9, 0), (18, 0)]).net_minutes, 540);
+        // Neither its own break nor templates: no break either; the policy set's break is not used.
+        let bare = ShiftTimes::default();
+        assert_eq!(calculate(&day(&bare, &s, vec![p(at(9, 0), Dir::In), p(at(18, 0), Dir::Out)])).net_minutes, 540);
+        // A morning only (under half the shift) keeps its hours: the full-day break is not taken from it.
+        assert_eq!(run(fixed, &[(9, 0), (12, 0)]).net_minutes, 180);
+        // Checks: fixed must sit inside the shift with matching minutes; not on a split shift; not with templates.
+        let ok = ShiftTimes { day_break: Some(fixed), ..ShiftTimes::default() };
+        assert!(ok.check().is_empty());
+        let bad = ShiftTimes { day_break: Some(DayBreak { break_minutes: 30, ..fixed }), ..ShiftTimes::default() };
+        assert!(bad.check().iter().any(|x| x.0 == "day_break"));
+        let split = ShiftTimes { kind: ShiftKind::Split, break_kind: Some(BreakKind::Fixed), break_start: Some(t(13, 0)), break_end: Some(t(15, 0)), day_break: Some(none), ..ShiftTimes::default() };
+        assert!(split.check().iter().any(|x| x.0 == "day_break"));
+    }
+
+    #[test]
     fn w3_split_shift_window_break() {
         let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
         let sh = ShiftTimes { kind: ShiftKind::Split, end_time: t(21, 0), break_kind: Some(BreakKind::Window), break_start: Some(t(13, 0)), break_end: Some(t(17, 0)), ..ShiftTimes::default() };
@@ -1110,7 +1140,7 @@ mod tests {
 
     #[test]
     fn holidays_absence_rounding() {
-        let sh = ShiftTimes::default();
+        let sh = lunch();
         let mut s = AtSettings::default();
         let mut d = day(&sh, &s, vec![]);
         d.holiday = true;

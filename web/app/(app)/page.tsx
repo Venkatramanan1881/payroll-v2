@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Bars, Card, ErrorBox, Icon, PageHead, Skeleton, Table } from "@/components/ui";
+import { Card, CountCards, ErrorBox, Icon, PageHead, Skeleton, Table } from "@/components/ui";
 import { today, useAccess, useApi, useCan } from "@/lib/hooks";
 import { addDays } from "./attendance/_shared";
 
@@ -27,30 +27,17 @@ function Kpi({ l, v, i, sub, href, loading }: { l: string; v: React.ReactNode; i
   return href ? <Link href={href} style={{ color: "inherit", textDecoration: "none" }}>{body}</Link> : body;
 }
 
-/** Attendance rate per day: one bar each, hover for the counts. */
-function Trend({ rows, from }: { rows: DayRow[]; from: string }) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((date) => {
-    const r = rows.filter((x) => x.work_date === date);
-    const present = r.filter((x) => PRESENT.includes(x.status)).length;
-    const absent = r.filter((x) => ABSENT.includes(x.status)).length;
-    const late = r.filter((x) => x.late_minutes > 0).length;
-    const base = present + absent;
-    return { date, present, absent, late, rate: base ? Math.round((present / base) * 100) : null };
-  });
-  return (
-    <div className="trend" role="img" aria-label="Attendance rate for the last 7 days">
-      {days.map((d) => {
-        const label = new Date(d.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "2-digit" });
-        return (
-          <div key={d.date} className="trend-col" title={d.rate == null ? `${label}: no attendance calculated` : `${label}: ${d.rate}% · ${d.present} present · ${d.absent} absent · ${d.late} late`}>
-            <b className="small">{d.rate == null ? "—" : `${d.rate}%`}</b>
-            <div className="trend-track"><span style={{ height: `${d.rate ?? 0}%` }} /></div>
-            <span className="muted small">{label}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
+/** The last 7 days as totals: rate, absent days and late arrivals. */
+function week(rows: DayRow[]) {
+  const present = rows.filter((x) => PRESENT.includes(x.status)).length;
+  const absent = rows.filter((x) => ABSENT.includes(x.status)).length;
+  const base = present + absent;
+  return [
+    { label: "Attendance rate", value: base ? `${Math.round((present / base) * 100)}%` : "—" },
+    { label: "Present days", value: present },
+    { label: "Absent days", value: absent },
+    { label: "Late arrivals", value: rows.filter((x) => x.late_minutes > 0).length },
+  ];
 }
 
 export default function Dashboard() {
@@ -60,7 +47,7 @@ export default function Dashboard() {
   const from = addDays(day, -6);
   const dash = useApi<Dash>(can("dashboard.attendance") ? "/attendance/dashboard/attendance" : null);
   const people = useApi<Summary>(can("employee.view") ? "/employees/summary" : null);
-  const week = useApi<{ rows: DayRow[] }>(can("report.r1") ? "/attendance/reports/r1" : null, { from, to: day });
+  const weekRows = useApi<{ rows: DayRow[] }>(can("report.r1") ? "/attendance/reports/r1" : null, { from, to: day });
   // shortcut: counts are the first page of each list (enough for a badge); add count endpoints if queues grow past it.
   const shiftReq = useApi<{ items: unknown[] }>(can("attendance.shift_swap.approve") ? "/attendance/shift-requests" : null, { state: "pending" });
   const statusReq = useApi<{ items: unknown[] }>(can("employee.status.approve") ? "/status-requests" : null, { state: "pending" });
@@ -91,7 +78,7 @@ export default function Dashboard() {
   return (
     <>
       <PageHead title="Overview" sub={`${access.org.name} · ${d?.date ?? "today"}`} />
-      <ErrorBox error={dash.error ?? people.error ?? week.error} />
+      <ErrorBox error={dash.error ?? people.error ?? weekRows.error} />
       {nothing ? (
         <Card>
           <p className="muted">Pick a section from the left rail to get started.</p>
@@ -109,13 +96,8 @@ export default function Dashboard() {
             )}
           </div>
 
-          <div className="halves">
-            {can("report.r1") && (
-              <Card title="Attendance, last 7 days" actions={<Link className="btn link" href="/attendance/reports">Open report</Link>}>
-                {week.data ? <Trend rows={week.data.rows} from={from} /> : <Skeleton h={180} r={8} />}
-              </Card>
-            )}
-            {pending.length > 0 && (
+          {can("report.r1") && (weekRows.data ? <CountCards title="Last 7 days" items={week(weekRows.data.rows)} /> : <Skeleton h={110} r={8} />)}
+          {pending.length > 0 && (
               <Card title="Waiting for action">
                 <div className="dash-list">
                   {pending.map((p) => (
@@ -128,14 +110,13 @@ export default function Dashboard() {
                   ))}
                 </div>
               </Card>
-            )}
-          </div>
+          )}
 
           {s && (
-            <div className="halves">
-              <Bars title="Headcount by department" items={s.by_department.map((x) => ({ label: x.name ?? "No department", value: x.count }))} />
-              <Bars title="Headcount by branch" items={s.by_branch.map((x) => ({ label: x.name ?? "No branch", value: x.count }))} />
-            </div>
+            <>
+              <CountCards title="Headcount by department" items={s.by_department.map((x) => ({ label: x.name ?? "No department", value: x.count }))} />
+              <CountCards title="Headcount by branch" items={s.by_branch.map((x) => ({ label: x.name ?? "No branch", value: x.count }))} />
+            </>
           )}
 
           {can("dashboard.attendance") && (

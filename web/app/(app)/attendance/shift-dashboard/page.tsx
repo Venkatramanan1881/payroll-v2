@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Card, Code, ErrorBox, Icon, PageHead, Skeleton } from "@/components/ui";
+import { Card, Code, CountCards, ErrorBox, Icon, PageHead, Skeleton } from "@/components/ui";
 import { today, useApi, useCan } from "@/lib/hooks";
 import { addDays, hhmm } from "../_shared";
 
@@ -38,7 +38,6 @@ export default function ShiftDashboard() {
   const count = (d: string, id: string) => on(d).filter((e) => working(e) && e.shift_id === id).length;
   const used = list.filter((s) => days.some((d) => count(d, s.id)));
   const offs = (d: string) => on(d).filter((e) => e.is_weekly_off).length;
-  const max = Math.max(1, ...list.map((s) => count(from, s.id)));
 
   return (
     <>
@@ -59,26 +58,16 @@ export default function ShiftDashboard() {
             return k.href ? <Link key={k.l} href={k.href}>{body}</Link> : <div key={k.l}>{body}</div>;
           })}
         </div>
-        <div className="halves">
-          <Card title="Today by shift">
-            {!roster.data || !shifts.data ? (
-              <Skeleton h={80} />
-            ) : list.some((s) => count(from, s.id)) ? (
-              <div className="bars">
-                {list.filter((s) => count(from, s.id)).map((s) => (
-                  <div key={s.id}>
-                    <div className="spread small">
-                      <span className="muted"><Code>{s.code}</Code> {s.name} {s.current && `· ${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}${s.current.is_night ? " (+1d)" : ""}`}</span>
-                      <b>{count(from, s.id)}</b>
-                    </div>
-                    <div className="bar"><span style={{ width: `${Math.max(4, (count(from, s.id) / max) * 100)}%` }} /></div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="muted small">Nobody is on a shift today.</p>
-            )}
-          </Card>
+        {!roster.data || !shifts.data ? (
+          <Skeleton h={110} r={8} />
+        ) : (
+          <CountCards title="Today by shift" empty="Nobody is on a shift today."
+            items={list.filter((s) => count(from, s.id)).map((s) => ({
+              key: s.id,
+              label: <><Code>{s.code}</Code> {s.name}{s.current && ` · ${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}${s.current.is_night ? " (+1d)" : ""}`}</>,
+              value: count(from, s.id),
+            }))} />
+        )}
           <Card title="Active shifts">
             {!shifts.data ? (
               <Skeleton h={80} />
@@ -94,7 +83,6 @@ export default function ShiftDashboard() {
               </div>
             )}
           </Card>
-        </div>
         <Card title="Next 7 days" pad={false}>
           {!roster.data || !shifts.data ? (
             <div style={{ padding: 20 }}><Skeleton h={80} /></div>

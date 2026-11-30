@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
-import { Bars, ErrorBox, Icon, PageHead, Skeleton } from "@/components/ui";
+import { CountCards, ErrorBox, Icon, PageHead, Skeleton } from "@/components/ui";
 import { useApi, useCan } from "@/lib/hooks";
 
 type Named = { id: string | null; name: string | null; count: number };
 type Summary = { as_of: string; total: number; by_status: Record<string, number>; by_department: Named[]; by_branch: Named[] };
 
-const bars = (xs: Named[], none: string) => xs.map((x) => ({ label: x.name ?? none, value: x.count }));
+const counts = (xs: Named[], none: string) => xs.map((x) => ({ label: x.name ?? none, value: x.count }));
 
 export default function EmployeeDashboard() {
   const can = useCan();
@@ -41,10 +41,10 @@ export default function EmployeeDashboard() {
           ))}
         </div>
         {d && (
-          <div className="halves">
-            <Bars title="Headcount by department" items={bars(d.by_department, "No department")} />
-            <Bars title="Headcount by branch" items={bars(d.by_branch, "No branch")} />
-          </div>
+          <>
+            <CountCards title="Headcount by department" items={counts(d.by_department, "No department")} />
+            <CountCards title="Headcount by branch" items={counts(d.by_branch, "No branch")} />
+          </>
         )}
       </div>
     </>

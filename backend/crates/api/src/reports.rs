@@ -266,7 +266,7 @@ pub async fn create_export(State(state): State<AppState>, mut ctx: Ctx, headers:
     let req: NewExport = parse(raw)?;
     // shortcut: payroll_input arrives with periods and lock (S9, on hold).
     if !REPORTS.contains(&req.report_code.as_str()) && !crate::at_reports::CODES.contains(&req.report_code.as_str()) {
-        return Err(AppError::validation(vec![FieldError::new("report_code", "invalid_value", "r10, r11, employees, r1–r5, branch_days, r13, r23 or r26")]).into());
+        return Err(AppError::validation(vec![FieldError::new("report_code", "invalid_value", "r10, r11, employees, r1–r5, branch_days, absentees, r13, r23 or r26")]).into());
     }
     let csv = match req.format.as_deref() {
         None | Some("xlsx") => false,

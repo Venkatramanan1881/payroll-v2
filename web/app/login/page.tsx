@@ -93,7 +93,7 @@ function StaffSignIn() {
   const base = "/auth/admin";
   const done = (t: { access_token: string; refresh_token: string }) => {
     tokens.set(t);
-    router.replace("/");
+    router.replace("/attendance/reports?report=absentees");
   };
 
   const step1 = (e: React.FormEvent) => {

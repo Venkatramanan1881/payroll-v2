@@ -44,16 +44,17 @@ function ImportPanel({ kind }: { kind: "punch" | "roster" }) {
   return (
     <div className="stack">
       <Card
-        title={kind === "punch" ? "Upload punches (CSV)" : "Upload roster (.xlsx or .csv)"}
+        title={kind === "punch" ? "Upload punches (.xlsx or .csv)" : "Upload roster (.xlsx or .csv)"}
         actions={kind === "roster" && <Button icon="download" onClick={() => act.run(() => download("/attendance/roster-imports/template", "roster-import-template.xlsx"))}>Template</Button>}
       >
         {kind === "punch" && (
           <p className="muted" style={{ marginTop: 0 }}>
             Columns: <code>external_id, punch_time, employee_code, enrolment_id, device_serial, direction, latitude, longitude</code>. Punch time with offset; employee code, or enrolment id with device serial.
+            <br />Or upload the biometric device's <b>Total Punches Report</b> exactly as exported: it is read as it is (outlet and total rows skipped, LEAVE rows ignored, each time in PUNCHES becomes a punch). Uploading the same day again adds no duplicates.
           </p>
         )}
         <div className="row">
-          <FilePick file={file} onPick={setFile} accept={kind === "punch" ? ".csv" : ".xlsx,.csv"} hint={kind === "punch" ? "CSV file" : "Excel (.xlsx) or CSV file"} />
+          <FilePick file={file} onPick={setFile} accept=".xlsx,.csv" hint={kind === "punch" ? "CSV, or the device's Excel report" : "Excel (.xlsx) or CSV file"} />
           <Button kind="main" icon="upload" disabled={act.busy || !file} onClick={upload}>Upload</Button>
           <Button icon="refresh" onClick={list.reload}>Refresh</Button>
         </div>

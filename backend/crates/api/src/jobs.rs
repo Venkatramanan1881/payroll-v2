@@ -7,6 +7,8 @@ use crate::AppState;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::Json;
+use chrono::NaiveDate;
+use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -341,6 +343,8 @@ pub async fn outbox_dispatch(State(s): State<AppState>, headers: HeaderMap) -> A
 }
 
 /// One outbox run without the caller check; also used by the dev poller in main.rs.
+const DELIVER_AT_ONCE: usize = 5;
+
 pub async fn dispatch_once(s: &AppState) -> ApiResult<Value> {
     let mut tx = s.pool.begin().await?;
     sqlx::query("SET LOCAL ROLE app_outbox").execute(&mut *tx).await?;
@@ -356,9 +360,46 @@ pub async fn dispatch_once(s: &AppState) -> ApiResult<Value> {
     .fetch_all(&mut *tx)
     .await?;
     let (mut done, mut failed) = (0, 0);
-    for r in rows {
+    // Recalculation events are planned first and merged per employee, so a batch of punches recalculates each
+    // employee-day once; employees then run a few at a time (each day takes its own lock). Other events go one by one.
+    let mut outcomes: Vec<Result<(), String>> = Vec::with_capacity(rows.len());
+    let mut work: BTreeMap<(Uuid, Uuid), (BTreeSet<NaiveDate>, String, Vec<usize>)> = BTreeMap::new();
+    for (i, r) in rows.iter().enumerate() {
+        let (org, kind, payload) = (r.get::<Uuid, _>("org_id"), r.get::<String, _>("event_type"), r.get::<Value, _>("payload"));
+        if crate::days::RECALC_EVENTS.contains(&kind.as_str()) {
+            match crate::days::plan_event(s, org, &kind, &payload).await {
+                Ok(plan) => {
+                    for (e, dates, reason) in plan {
+                        let w = work.entry((org, e)).or_insert_with(|| (BTreeSet::new(), reason, Vec::new()));
+                        w.0.extend(dates);
+                        w.2.push(i);
+                    }
+                    outcomes.push(Ok(()));
+                }
+                Err(e) => outcomes.push(Err(e)),
+            }
+        } else {
+            outcomes.push(deliver(s, org, &kind, payload).await);
+        }
+    }
+    let work: Vec<_> = work.into_iter().collect();
+    for chunk in work.chunks(DELIVER_AT_ONCE) {
+        let mut set = tokio::task::JoinSet::new();
+        for ((org, e), (dates, reason, events)) in chunk.iter().cloned() {
+            let s = s.clone();
+            set.spawn(async move { (events, crate::days::recalc_dates(&s, org, e, dates.into_iter().collect(), &reason).await) });
+        }
+        for (events, res) in set.join_all().await {
+            if let Err(err) = res {
+                for i in events {
+                    outcomes[i] = Err(err.clone());
+                }
+            }
+        }
+    }
+    for (r, outcome) in rows.iter().zip(outcomes) {
         let id: i64 = r.get("id");
-        match deliver(&s, r.get("org_id"), r.get::<String, _>("event_type").as_str(), r.get("payload")).await {
+        match outcome {
             Ok(()) => {
                 sqlx::query("UPDATE app.outbox_events SET dispatched_at = now(), last_error = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
                 done += 1;

@@ -433,7 +433,7 @@ pub(crate) async fn recalc_range(s: &AppState, org: Uuid, employee: Uuid, from: 
     recalc_dates(s, org, employee, from.iter_days().take_while(|d| *d <= to).collect(), reason).await
 }
 
-async fn recalc_dates(s: &AppState, org: Uuid, employee: Uuid, dates: Vec<NaiveDate>, reason: &str) -> Result<usize, String> {
+pub(crate) async fn recalc_dates(s: &AppState, org: Uuid, employee: Uuid, dates: Vec<NaiveDate>, reason: &str) -> Result<usize, String> {
     let mut changed = 0;
     for d in dates {
         let mut tx = db::begin_tenant(&s.pool, org, None).await.map_err(|e| e.to_string())?;
@@ -458,6 +458,15 @@ fn date_of(v: &Value) -> Option<NaiveDate> {
 // shortcut: runs inside the outbox dispatch, not as one Cloud Task per employee with TEC-03 rate limits; an
 // organisation-wide policy change recalculates everyone here. Move to Cloud Tasks at deployment.
 pub(crate) async fn on_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -> Result<(), String> {
+    for (e, dates, reason) in plan_event(s, org, kind, p).await? {
+        recalc_dates(s, org, e, dates, &reason).await?;
+    }
+    Ok(())
+}
+
+/// The days one event asks to recalculate: (employee, dates, reason). The outbox merges these across a batch, so
+/// an employee with many punches is recalculated once per date.
+pub(crate) async fn plan_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -> Result<Vec<(Uuid, Vec<NaiveDate>, String)>, String> {
     let today = today();
     let dates: Vec<NaiveDate> = p["dates"].as_array().map(|a| a.iter().filter_map(date_of).collect()).unwrap_or_default();
     let mut from = ["from", "effective_from", "work_date", "joining_date"].iter().find_map(|k| date_of(&p[*k])).or(dates.iter().min().copied()).unwrap_or(today);
@@ -471,7 +480,7 @@ pub(crate) async fn on_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -> 
     from = from.max(today - Duration::days(LOOKBACK_DAYS));
     to = to.min(today);
     if from > to {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut ids: Vec<Uuid> = p["employee_ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()?.parse().ok()).collect()).unwrap_or_default();
     ids.extend(p["employee_id"].as_str().and_then(|x| x.parse::<Uuid>().ok()));
@@ -500,6 +509,7 @@ pub(crate) async fn on_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -> 
     // A punch or a manual retry calculates every date in range; a schedule, policy or job change touches only
     // days already calculated (the nightly sweep creates the rest), so a far-back change stays cheap.
     let every_day = kind == "PunchRecorded" || kind == "RecalculationRequested";
+    let mut plan = Vec::with_capacity(ids.len());
     for e in ids {
         let dates = if every_day {
             from.iter_days().take_while(|d| *d <= to).collect()
@@ -515,9 +525,9 @@ pub(crate) async fn on_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -> 
             t.commit().await.map_err(|e| e.to_string())?;
             ds
         };
-        recalc_dates(s, org, e, dates, &reason).await?;
+        plan.push((e, dates, reason.clone()));
     }
-    Ok(())
+    Ok(plan)
 }
 
 // ---------- J-AT1 finalise, J-AT3 sweep ----------

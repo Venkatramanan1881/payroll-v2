@@ -13,13 +13,14 @@ use shared::AppError;
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
-pub(crate) const CODES: [&str; 9] = ["r1", "r2", "r3", "r4", "r5", "branch_days", "r13", "r23", "r26"];
+pub(crate) const CODES: [&str; 10] = ["r1", "r2", "r3", "r4", "r5", "branch_days", "absentees", "r13", "r23", "r26"];
 
 /// The permission a report needs. BRD R10 (days by branch) is `branch_days` here because Package 1 already uses
 /// r10 for headcount; it reads the same day results as R1. R13 is the payroll input (US-AT-40).
+/// `absentees` (absent and irregular days) is a filtered view of R1's day results, so it shares R1's permission.
 fn permission(code: &str) -> String {
     match code {
-        "branch_days" => "report.r1".into(),
+        "branch_days" | "absentees" => "report.r1".into(),
         "r13" => "attendance.payroll_input.export".into(),
         c => format!("report.{c}"),
     }
@@ -227,6 +228,47 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             )
             .await?,
         },
+        // Absentees and irregular attendance: days that need a look, absent first. `issues` names every reason
+        // in plain words; `absent_streak` counts absences in a row up to the date (weekly offs and holidays don't
+        // break it, a worked day does).
+        "absentees" => Report {
+            // What needs a look (issues, streak) comes right after the name, so it's visible without scrolling.
+            columns: cols(&["work_date", "category", "employee_code", "full_name", "issues", "absent_streak", "branch", "department", "shift",
+                "shift_start", "shift_end", "first_in", "last_out", "net_minutes", "late_minutes", "early_minutes", "status"]),
+            rows: scoped(
+                ctx,
+                &p,
+                &format!("jsonb_build_object('work_date', d.work_date, 'employee_id', e.id, {EMP}, 'branch', {BRANCH},
+                    'category', CASE WHEN d.status IN ('absent', 'absent_pending') THEN 'absent' ELSE 'irregular' END,
+                    'department', (SELECT dp.name FROM app.departments dp WHERE dp.id = jv.department_id),
+                    'shift', d.detail->'shift'->>'code', 'shift_start', d.detail->'shift'->>'start', 'shift_end', d.detail->'shift'->>'end',
+                    'status', d.status, 'first_in', {fi}, 'last_out', {lo}, 'net_minutes', d.net_minutes,
+                    'late_minutes', d.late_minutes, 'early_minutes', d.early_minutes,
+                    'absent_streak', CASE WHEN d.status IN ('absent', 'absent_pending') THEN (
+                        SELECT count(*) FROM app.day_results x WHERE x.employee_id = e.id AND x.is_current
+                          AND x.status IN ('absent', 'absent_pending') AND x.work_date <= d.work_date
+                          AND x.work_date > coalesce((SELECT max(y.work_date) FROM app.day_results y WHERE y.employee_id = e.id AND y.is_current
+                              AND y.work_date < d.work_date AND y.work_date >= d.work_date - 90
+                              AND y.status IN ('present', 'half_day', 'long_leave')), d.work_date - 90)) END,
+                    'issues', array_to_string(array_remove(ARRAY[
+                        CASE d.status WHEN 'absent' THEN 'Absent' WHEN 'absent_pending' THEN 'Absent (day still open)' WHEN 'half_day' THEN 'Half day' END,
+                        CASE WHEN d.late_mark OR d.late_minutes > 0 THEN 'Late in' END,
+                        CASE WHEN d.early_mark OR d.early_minutes > 0 THEN 'Left early' END,
+                        CASE WHEN 'missed_punch' = ANY (d.flags) THEN 'Missed punch' END,
+                        CASE WHEN {unpaid} > 0 AND d.status NOT IN ('absent', 'absent_pending') THEN 'Unpaid time' END,
+                        CASE WHEN 'shift_not_detected' = ANY (d.flags) THEN 'Shift not detected' END,
+                        CASE WHEN 'no_roster' = ANY (d.flags) THEN 'No roster' END,
+                        CASE WHEN 'flagged_punch' = ANY (d.flags) THEN 'Flagged punch' END,
+                        CASE WHEN 'permission_suggested' = ANY (d.flags) THEN 'Permission suggested' END], NULL), ', '))",
+                    fi = local("d.first_in"), lo = local("d.last_out"), unpaid = "coalesce((d.detail->>'deduct_minutes')::int, 0)"),
+                days_join(&p),
+                "AND (d.status IN ('absent', 'absent_pending', 'half_day') OR d.late_mark OR d.early_mark OR d.late_minutes > 0 OR d.early_minutes > 0
+                      OR d.flags && ARRAY['missed_punch', 'shift_not_detected', 'no_roster', 'flagged_punch', 'permission_suggested']
+                      OR coalesce((d.detail->>'deduct_minutes')::int, 0) > 0)
+                 ORDER BY d.work_date, (d.status IN ('absent', 'absent_pending')) DESC, (SELECT b.short_code FROM app.branches b WHERE b.id = d.branch_id), e.employee_code",
+            )
+            .await?,
+        },
         // R13 payroll input summary (US-AT-40): per employee for the range.
         // shortcut: provisional over any range; built from a locked period with period-end penalties once S9 is
         // built, and deduction reasons come with it.
@@ -329,6 +371,8 @@ fn heading(c: &str) -> String {
         "valid_from" => "From",
         "valid_to" => "To",
         "created_at" => "Made at",
+        "category" => "Type",
+        "absent_streak" => "Absent in a row (days)",
         _ => "",
     };
     if !named.is_empty() {
@@ -401,6 +445,9 @@ pub async fn r5(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
 }
 pub async fn branch_days(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
     respond(ctx, "branch_days", raw).await
+}
+pub async fn absentees(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
+    respond(ctx, "absentees", raw).await
 }
 pub async fn r13(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
     respond(ctx, "r13", raw).await

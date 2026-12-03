@@ -239,6 +239,9 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 /* Skeleton loading (components/ui.tsx Skeleton, Loading) */
 .sk { display: block; background: linear-gradient(90deg, var(--input) 0%, var(--input-hover) 40%, var(--input) 80%); background-size: 300% 100%;
   border-radius: 6px; animation: sk 1.4s ease-in-out infinite; }
+/* A working button: its icon turns. */
+.btn.busy .ms { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 @keyframes sk { from { background-position: 100% 0; } to { background-position: -50% 0; } }
 .sk-block { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
 .sk-table { display: flex; flex-direction: column; }

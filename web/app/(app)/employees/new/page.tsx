@@ -20,6 +20,7 @@ export default function NewEmployee() {
   const [p, setP] = useState<Record<string, string>>({});
   const [e, setE] = useState({ employee_code: "", joining_date: today(), probation_end_date: "", initial_status: "active" });
   const [job, setJob] = useState<Job>({});
+  const [opening, setOpening] = useState(false);
   const pf = (k: string) => ({ value: p[k] ?? "", onChange: (ev: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setP({ ...p, [k]: ev.target.value }) });
 
   const save = () =>
@@ -33,15 +34,17 @@ export default function NewEmployee() {
           },
         }),
       )
-      .then((r) => r && router.push(`/employees/${r.id}`));
+      .then((r) => r && (setOpening(true), router.push(`/employees/${r.id}`)));
 
   const err = act.error;
+  // Stays on until the new employee page opens, so the button never looks idle in between.
+  const working = act.busy || opening;
   return (
     <>
       <PageHead title="New employee">
         <Button onClick={() => router.back()}>Cancel</Button>
-        <Button kind="main" icon="person_add" onClick={save} disabled={act.busy}>
-          Create employee
+        <Button kind="main" icon={working ? "progress_activity" : "person_add"} className={working ? "busy" : ""} onClick={save} disabled={working}>
+          {working ? "Creating…" : "Create employee"}
         </Button>
       </PageHead>
       <ErrorBox error={err} fields={err?.errors.map((x) => x.field).filter((f) => f.startsWith("personal.") || f.startsWith("job.") || f in e)} />
@@ -101,8 +104,8 @@ export default function NewEmployee() {
           </span>
           <div className="row">
             <Button onClick={() => router.back()}>Cancel</Button>
-            <Button kind="main" icon="person_add" onClick={save} disabled={act.busy}>
-              Create employee
+            <Button kind="main" icon={working ? "progress_activity" : "person_add"} className={working ? "busy" : ""} onClick={save} disabled={working}>
+              {working ? "Creating…" : "Create employee"}
             </Button>
           </div>
         </div>

@@ -99,7 +99,7 @@ function Rename({ set, onClose, onDone }: { set: Set; onClose: () => void; onDon
       }
     });
   return (
-    <Modal open title="Rename policy set" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Save</Button></>}>
+    <Modal center open title="Rename policy set" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Save</Button></>}>
       <Field label="Name" name="name" error={act.error}><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <ErrorBox error={act.error} fields={["name"]} />
     </Modal>

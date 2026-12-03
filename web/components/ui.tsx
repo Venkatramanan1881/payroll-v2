@@ -764,7 +764,7 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
   const [first, second, ...rest] = shown;
   return (
     <div>
-      <Modal open={!!ask} title={ask === "pdf" ? "Export PDF" : "Export CSV"} onClose={() => setAsk(null)}
+      <Modal center open={!!ask} title={ask === "pdf" ? "Export PDF" : "Export CSV"} onClose={() => setAsk(null)}
         footer={<>
           <Button onClick={() => setAsk(null)}>Cancel</Button>
           <Button onClick={() => go(ask!, rows)}>All data ({rows.length})</Button>

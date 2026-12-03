@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Field, MultiSelect, Select } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { useApi } from "@/lib/hooks";
 import { useBranches, useContractors, useEmployeeOptions, useList, usePayrollGroups } from "@/lib/lookups";
 
 // core EmployeeStatus (snake_case).
@@ -17,6 +18,9 @@ export const JOB_REQUIRED = ["master_branch_id", "department_id", "category_id",
 export function JobFields({ value, onChange, error, prefix, required = [] }: { value: Job; onChange: (k: string, v: string | string[] | null) => void; error?: ApiError | null; prefix: string; required?: string[] }) {
   const req = (k: string) => required.includes(k);
   const branches = useBranches();
+  // EM-06: allowed branches are picked only when the organisation chooses them per employee.
+  const em = useApi<{ groups: { EM: { allowed_branches?: string } } }>("/org/settings");
+  const chosen = em.data?.groups.EM.allowed_branches === "chosen";
   const depts = useList("departments");
   const desigs = useList("designations");
   const cats = useList("categories");
@@ -33,9 +37,9 @@ export function JobFields({ value, onChange, error, prefix, required = [] }: { v
   return (
     <div className="form-grid">
       {sel("master_branch_id", "Master branch", branches.options)}
-      <Field label="Allowed branches" name={prefix + "allowed_branch_ids"} error={error}>
+      {chosen && <Field label="Allowed branches" name={prefix + "allowed_branch_ids"} error={error}>
         <MultiSelect options={branches.options} value={(value.allowed_branch_ids as string[]) ?? []} onChange={(v) => onChange("allowed_branch_ids", v)} placeholder="Choose…" />
-      </Field>
+      </Field>}
       {sel("department_id", "Department", depts.options)}
       {sel("designation_id", "Designation", desigs.options, true)}
       {sel("category_id", "Category", cats.options)}

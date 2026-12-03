@@ -87,7 +87,7 @@ function End({ a, onClose, onDone }: { a: Assignment; onClose: () => void; onDon
       }
     });
   return (
-    <Modal open title="End assignment" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="danger" disabled={act.busy} onClick={save}>End</Button></>}>
+    <Modal center open title="End assignment" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="danger" disabled={act.busy} onClick={save}>End</Button></>}>
       <div className="grid2">
         <Field label="Last day" name="valid_to" error={act.error}><input type="date" value={f.valid_to} onChange={(e) => setF({ ...f, valid_to: e.target.value })} /></Field>
         <Field label="Reason" name="reason" error={act.error} wide><textarea rows={2} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>

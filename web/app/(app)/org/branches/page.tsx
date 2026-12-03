@@ -23,7 +23,7 @@ export default function Branches() {
         defaults={{ time_zone: "Asia/Kolkata" }}
         onStateResult={(doc) => doc.employees_with_this_branch?.length && setLeft(doc.employees_with_this_branch)}
       />
-      <Modal open={!!left} title="Employees still on this branch" onClose={() => setLeft(null)}>
+      <Modal center open={!!left} title="Employees still on this branch" onClose={() => setLeft(null)}>
         <p className="muted">The branch is inactive, but these employees still have it as their master branch. Move them with a job change.</p>
         <Table rows={left} cols={[{ h: "Code", c: (e) => e.employee_code }, { h: "Name", c: (e) => e.full_name }]} />
       </Modal>

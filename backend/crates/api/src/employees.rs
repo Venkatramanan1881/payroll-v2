@@ -197,10 +197,13 @@ pub(crate) async fn add_can(ctx: &mut Ctx, id: Uuid, doc: &mut Value, em: &EmSet
     if !ctx.has("employee.edit") {
         return Ok(());
     }
+    // `doc` was just loaded, so the employee exists: an organisation-wide scope needs no query.
+    let can = |p: &'static str| -> Option<bool> { ctx.scope(p).ok().filter(|s| s.org).map(|_| true) };
+    let (e, r, i) = (can("employee.edit"), can("employee.status.raise"), can("employee.pin.issue"));
     doc["can"] = json!({
-        "edit": allowed(ctx, id, "employee.edit", Access::Edit, em).await?,
-        "raise_status": allowed(ctx, id, "employee.status.raise", Access::Edit, em).await?,
-        "issue_pin": allowed(ctx, id, "employee.pin.issue", Access::Edit, em).await?,
+        "edit": match e { Some(x) => x, None => allowed(ctx, id, "employee.edit", Access::Edit, em).await? },
+        "raise_status": match r { Some(x) => x, None => allowed(ctx, id, "employee.status.raise", Access::Edit, em).await? },
+        "issue_pin": match i { Some(x) => x, None => allowed(ctx, id, "employee.pin.issue", Access::Edit, em).await? },
     });
     Ok(())
 }
@@ -493,35 +496,26 @@ pub(crate) async fn mobile_holder(tx: &mut Tx, mobile: &str, except: Option<Uuid
 async fn next_code(state: &crate::AppState, ctx: &Ctx, em: &EmSettings, branch_id: Uuid) -> ApiResult<String> {
     let pattern = em.code_pattern();
     let mut tx = db::begin_tenant(&state.pool, ctx.org_id, Some(ctx.user_id)).await?;
-    let row = sqlx::query(
-        "SELECT o.short_code AS org_code, b.short_code AS branch_code FROM app.organisations o, app.branches b
-         WHERE o.id = $1 AND b.id = $2",
-    )
-    .bind(ctx.org_id)
-    .bind(branch_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let (org_code, branch_code): (String, String) = (row.get("org_code"), row.get("branch_code"));
     let key = pattern.sequence_key(&branch_id.to_string());
     for _ in 0..1000 {
-        let last: Option<i32> = sqlx::query_scalar(
-            "SELECT last_value FROM app.employee_code_sequences WHERE org_id = $1 AND sequence_key = $2 FOR UPDATE",
+        // Claims the next number (PatternSpec::next_number in SQL) and reads both short codes in one round trip.
+        // The upsert keeps the sequence row locked until commit, like the FOR UPDATE it replaces.
+        let row = sqlx::query(
+            "WITH s AS (INSERT INTO app.employee_code_sequences (org_id, sequence_key, last_value) VALUES ($1, $2, $3)
+                        ON CONFLICT (org_id, sequence_key)
+                        DO UPDATE SET last_value = greatest(app.employee_code_sequences.last_value, $4) + 1 RETURNING last_value)
+             SELECT s.last_value, o.short_code AS org_code, b.short_code AS branch_code
+             FROM s, app.organisations o, app.branches b WHERE o.id = $1 AND b.id = $5",
         )
         .bind(ctx.org_id)
         .bind(&key)
-        .fetch_optional(&mut *tx)
+        .bind(pattern.next_number(0) as i32)
+        .bind(pattern.next_number(0) as i32 - 1)
+        .bind(branch_id)
+        .fetch_one(&mut *tx)
         .await?;
-        let n = pattern.next_number(last.unwrap_or(0) as u32);
-        sqlx::query(
-            "INSERT INTO app.employee_code_sequences (org_id, sequence_key, last_value) VALUES ($1, $2, $3)
-             ON CONFLICT (org_id, sequence_key) DO UPDATE SET last_value = EXCLUDED.last_value",
-        )
-        .bind(ctx.org_id)
-        .bind(&key)
-        .bind(n as i32)
-        .execute(&mut *tx)
-        .await?;
-        let code = pattern.format(&org_code, &branch_code, n);
+        let n = row.get::<i32, _>("last_value") as u32;
+        let code = pattern.format(row.get("org_code"), row.get("branch_code"), n);
         let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.employees WHERE employee_code = $1)")
             .bind(&code)
             .fetch_one(&mut *tx)
@@ -707,23 +701,38 @@ pub(crate) async fn check_joiner(
         errs.push(FieldError::new("job.allowed_branch_ids", "invalid_value", "The master branch is not also an allowed branch"));
     }
 
-    check_item(tx, "branches", j.master_branch_id, "job.master_branch_id", errs).await?;
-    for b in &j.allowed_branch_ids {
-        check_item(tx, "branches", Some(*b), "job.allowed_branch_ids", errs).await?;
+    // Every chosen list item and the manager in one round trip (the database is far away).
+    let mut items: Vec<(&str, &str, Uuid)> = Vec::new();
+    let one = |t, f, id: Option<Uuid>| id.map(|id| (t, f, id));
+    items.extend(one("branches", "job.master_branch_id", j.master_branch_id));
+    items.extend(j.allowed_branch_ids.iter().map(|b| ("branches", "job.allowed_branch_ids", *b)));
+    items.extend(one("departments", "job.department_id", j.department_id));
+    items.extend(one("designations", "job.designation_id", j.designation_id));
+    items.extend(one("categories", "job.category_id", j.category_id));
+    items.extend(one("employee_types", "job.employee_type_id", j.employee_type_id));
+    items.extend(one("contractors", "job.contractor_id", j.contractor_id));
+    items.extend(one("payroll_groups", "job.payroll_group_id", j.payroll_group_id));
+    items.extend(one("employees", "job.reporting_manager_id", j.reporting_manager_id));
+    if items.is_empty() {
+        return Ok(());
     }
-    check_item(tx, "departments", j.department_id, "job.department_id", errs).await?;
-    check_item(tx, "designations", j.designation_id, "job.designation_id", errs).await?;
-    check_item(tx, "categories", j.category_id, "job.category_id", errs).await?;
-    check_item(tx, "employee_types", j.employee_type_id, "job.employee_type_id", errs).await?;
-    check_item(tx, "contractors", j.contractor_id, "job.contractor_id", errs).await?;
-    check_item(tx, "payroll_groups", j.payroll_group_id, "job.payroll_group_id", errs).await?;
-    if let Some(m) = j.reporting_manager_id {
-        let current: Option<bool> = sqlx::query_scalar("SELECT is_current FROM app.employees WHERE id = $1")
-            .bind(m)
-            .fetch_optional(&mut **tx)
-            .await?;
-        if current != Some(true) {
-            errs.push(FieldError::new("job.reporting_manager_id", "invalid_value", "The manager must be a current employee"));
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("");
+    for (i, (table, _, id)) in items.iter().enumerate() {
+        if i > 0 {
+            qb.push(" UNION ALL ");
+        }
+        // `table` is one of the fixed names above; the manager counts as "active" while a current employee.
+        let state = if *table == "employees" { "CASE WHEN is_current THEN 'active' ELSE 'past' END" } else { "state::text" };
+        qb.push("SELECT ").push_bind(i as i32).push(format!(", (SELECT {state} FROM app.{table} WHERE id = ")).push_bind(*id).push(")");
+    }
+    let rows: Vec<(i32, Option<String>)> = qb.build_query_as().fetch_all(&mut **tx).await?;
+    for (i, state) in rows {
+        let (table, field, _) = items[i as usize];
+        match (table, state.as_deref()) {
+            (_, Some("active")) => {}
+            ("employees", _) => errs.push(FieldError::new(field, "invalid_value", "The manager must be a current employee")),
+            (_, None) => errs.push(FieldError::new(field, "invalid_value", "Not found")),
+            _ => errs.push(FieldError::new(field, "invalid_value", "This item is inactive")),
         }
     }
     Ok(())
@@ -765,27 +774,23 @@ pub(crate) async fn start_period(
     let probation_end = probation_end_date.or_else(|| {
         (status == EmployeeStatus::Probation).then(|| em.default_probation_end(joining)).flatten()
     });
-    let period: Uuid = sqlx::query_scalar(
-        "INSERT INTO app.employment_periods (org_id, employee_id, joining_date, probation_end_date)
-         VALUES ($1, $2, $3, $4) RETURNING id",
+    // Period, first job version, allowed branches and first status in one statement (one round trip).
+    sqlx::query(
+        "WITH p AS (INSERT INTO app.employment_periods (org_id, employee_id, joining_date, probation_end_date)
+                    VALUES ($1, $2, $3, $4) RETURNING id),
+              v AS (INSERT INTO app.employee_job_versions (org_id, employee_id, employment_period_id, valid, master_branch_id,
+                        department_id, designation_id, category_id, employee_type_id, contractor_id, reporting_manager_id,
+                        payroll_group_id, enrolment_id, change_reason)
+                    SELECT $1, $2, p.id, daterange($3, NULL), $5, $6, $7, $8, $9, $10, $11, $12, $13, 'Joined' FROM p RETURNING id),
+              a AS (INSERT INTO app.job_version_allowed_branches (org_id, job_version_id, branch_id)
+                    SELECT $1, v.id, b FROM v, unnest($14::uuid[]) b)
+         INSERT INTO app.employee_status_changes (org_id, employee_id, employment_period_id, status, effective_from)
+         SELECT $1, $2, p.id, $15::app.employee_status, $3 FROM p",
     )
     .bind(ctx.org_id)
     .bind(id)
     .bind(joining)
     .bind(probation_end)
-    .fetch_one(&mut *ctx.tx)
-    .await?;
-
-    let version: Uuid = sqlx::query_scalar(
-        "INSERT INTO app.employee_job_versions (org_id, employee_id, employment_period_id, valid, master_branch_id,
-             department_id, designation_id, category_id, employee_type_id, contractor_id, reporting_manager_id,
-             payroll_group_id, enrolment_id, change_reason)
-         VALUES ($1, $2, $3, daterange($4, NULL), $5, $6, $7, $8, $9, $10, $11, $12, $13, 'Joined') RETURNING id",
-    )
-    .bind(ctx.org_id)
-    .bind(id)
-    .bind(period)
-    .bind(joining)
     .bind(master)
     .bind(department)
     .bind(j.designation_id)
@@ -795,25 +800,8 @@ pub(crate) async fn start_period(
     .bind(j.reporting_manager_id)
     .bind(j.payroll_group_id)
     .bind(j.enrolment_id.as_deref().map(str::trim))
-    .fetch_one(&mut *ctx.tx)
-    .await?;
-    for b in &j.allowed_branch_ids {
-        sqlx::query("INSERT INTO app.job_version_allowed_branches (org_id, job_version_id, branch_id) VALUES ($1, $2, $3)")
-            .bind(ctx.org_id)
-            .bind(version)
-            .bind(b)
-            .execute(&mut *ctx.tx)
-            .await?;
-    }
-    sqlx::query(
-        "INSERT INTO app.employee_status_changes (org_id, employee_id, employment_period_id, status, effective_from)
-         VALUES ($1, $2, $3, $4::app.employee_status, $5)",
-    )
-    .bind(ctx.org_id)
-    .bind(id)
-    .bind(period)
+    .bind(&j.allowed_branch_ids)
     .bind(serde_json::to_value(status).unwrap().as_str().unwrap_or_default().to_string())
-    .bind(joining)
     .execute(&mut *ctx.tx)
     .await?;
     Ok(())

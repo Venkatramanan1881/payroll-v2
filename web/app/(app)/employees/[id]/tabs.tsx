@@ -332,7 +332,7 @@ export function PortalTab({ e, reload }: P) {
           <p className="muted">The next app sign-in binds the new phone.</p>
         </Card>
       )}
-      <Modal open={!!pin} title="Temporary PIN" onClose={() => setPin(null)} footer={<Button kind="main" onClick={() => setPin(null)}>Done</Button>}>
+      <Modal center open={!!pin} title="Temporary PIN" onClose={() => setPin(null)} footer={<Button kind="main" onClick={() => setPin(null)}>Done</Button>}>
         {pin && (
           <div className="stack">
             <p>Give this PIN to the employee now. It is shown only once and is not stored.</p>

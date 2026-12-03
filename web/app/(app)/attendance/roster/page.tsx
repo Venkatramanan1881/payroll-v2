@@ -221,7 +221,7 @@ function ClearDialog({ rows, from, to, onClose, onDone }: { rows: Row[]; from: s
   const act = useAction();
   const save = () => act.run(() => api("/attendance/roster/entries", { method: "DELETE", body: f })).then((r) => r && onDone(r));
   return (
-    <Modal open title="Clear roster entries" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="danger" disabled={act.busy} onClick={save}>Clear</Button></>}>
+    <Modal center open title="Clear roster entries" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="danger" disabled={act.busy} onClick={save}>Clear</Button></>}>
       <p className="muted">Days go back to the employee&apos;s default shift.</p>
       <div className="grid2">
         <Field label="Employee" name="employee_id" error={act.error}>

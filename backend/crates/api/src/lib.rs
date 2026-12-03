@@ -7,6 +7,7 @@ pub mod auth;
 pub mod breaks;
 pub mod ctx;
 pub mod days;
+pub mod device_report;
 pub mod employee_details;
 pub mod employees;
 pub mod error;
@@ -245,6 +246,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attendance/reports/r4", get(at_reports::r4))
         .route("/v1/attendance/reports/r5", get(at_reports::r5))
         .route("/v1/attendance/reports/branch-days", get(at_reports::branch_days))
+        .route("/v1/attendance/reports/absentees", get(at_reports::absentees))
         .route("/v1/attendance/reports/r13", get(at_reports::r13))
         .route("/v1/attendance/reports/r23", get(at_reports::r23))
         .route("/v1/attendance/reports/r26", get(at_reports::r26))

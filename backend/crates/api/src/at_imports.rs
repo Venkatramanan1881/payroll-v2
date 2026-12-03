@@ -4,6 +4,7 @@
 
 use crate::auth::{read_step, step_token};
 use crate::ctx::Ctx;
+use crate::device_report;
 use crate::employees::{allowed, em_settings, today, Access};
 use crate::error::{parse, ApiResult, Body};
 use crate::imports::{data_rows, read_sheet, too_large, unreadable, xlsx, xlsx_response, ERRORS_LINK_SECONDS, MAX_BYTES, MAX_ROWS, STALE_MINUTES};
@@ -146,9 +147,35 @@ async fn store(state: AppState, mut ctx: Ctx, headers: &HeaderMap, kind: Kind, b
     Ok((StatusCode::ACCEPTED, Json(body)).into_response())
 }
 
-pub async fn punch_upload(State(state): State<AppState>, ctx: Ctx, headers: HeaderMap, form: Multipart) -> ApiResult<Response> {
+pub async fn punch_upload(State(state): State<AppState>, mut ctx: Ctx, headers: HeaderMap, form: Multipart) -> ApiResult<Response> {
     let bytes = file_field(form).await?;
+    if bytes.len() <= MAX_BYTES {
+        // A biometric device's "Total Punches Report" is read as it is and turned into punch rows here.
+        let rows = read_sheet(&bytes)?;
+        if device_report::is_device_report(&rows) {
+            ctx.scope(PUNCH_IMPORT)?;
+            let offset = local_offset(&mut ctx).await?;
+            let c = device_report::to_punch_csv(&rows, &offset)?;
+            tracing::info!(punches = c.punches, employees = c.employees, "device punch report converted");
+            return store(state, ctx, &headers, Kind::Punch, &c.csv, "POST /v1/attendance/punch-imports").await;
+        }
+    }
     store(state, ctx, &headers, Kind::Punch, &bytes, "POST /v1/attendance/punch-imports").await
+}
+
+/// The UTC offset device times are in: that of the time zone most of the organisation's branches use.
+// shortcut: one offset per file; enough while all branches share a zone (per-branch zones would need the outlet mapped).
+async fn local_offset(ctx: &mut Ctx) -> ApiResult<String> {
+    let o: Option<String> = sqlx::query_scalar(
+        "SELECT CASE WHEN utc_offset < interval '0' THEN '-' ELSE '+' END
+                || lpad(abs(extract(hour FROM utc_offset))::int::text, 2, '0') || ':'
+                || lpad(abs(extract(minute FROM utc_offset))::int::text, 2, '0')
+           FROM pg_timezone_names
+          WHERE name = (SELECT time_zone FROM app.branches GROUP BY time_zone ORDER BY count(*) DESC LIMIT 1)",
+    )
+    .fetch_optional(&mut *ctx.tx)
+    .await?;
+    o.ok_or_else(|| AppError::unprocessable("no_branch", "No branch yet", "Add a branch before importing punches").into())
 }
 
 /// The JSON form is turned into the same CSV and stored like an upload, so one path processes both.

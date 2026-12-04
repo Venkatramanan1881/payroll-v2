@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode, Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Button, Card, Code, CountCards, ErrorBox, Field, fmtDate, PageHead, Pill, Table, Tabs, TabTools } from "@/components/ui";
+import { Button, Card, Code, ErrorBox, Field, fmtDate, PageHead, Pill, Table, Tabs, TabTools } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { today, useApi, useCan } from "@/lib/hooks";
 import { addDays } from "../_shared";
@@ -54,17 +54,6 @@ function show(c: string, v: unknown): ReactNode {
 const MARK: Record<string, string> = { P: "good", HD: "warn", A: "bad", "A?": "bad", WO: "", H: "" };
 const COUNTS: [string, string[]][] = [["Present", ["P"]], ["Half", ["HD"]], ["Absent", ["A", "A?"]], ["Off", ["WO", "H"]]];
 
-/** Absentees & irregular: the day's counts, one card per issue (an employee can appear under several). */
-const ISSUE_CARDS: [string, (issues: string[]) => boolean][] = [
-  ["Absent", (i) => i.includes("Absent") || i.includes("Absent (day still open)")],
-  ["Late in", (i) => i.includes("Late in")],
-  ["Left early", (i) => i.includes("Left early")],
-  ["Missed punch", (i) => i.includes("Missed punch")],
-  ["Half day", (i) => i.includes("Half day")],
-  ["Other", (i) => i.some((x) => ["Unpaid time", "Shift not detected", "No roster", "Flagged punch"].includes(x))],
-];
-
-/** useSearchParams needs a Suspense boundary for the production build. */
 export default function ReportsPage() {
   return <Suspense><Reports /></Suspense>;
 }
@@ -150,16 +139,6 @@ function Reports() {
           )}
         </TabTools>
         <ErrorBox error={rep.error || exportError} />
-        {daily && rep.data && !rep.error && (
-          <CountCards
-            title={fmtDate(day)}
-            items={ISSUE_CARDS.map(([label, has]) => ({
-              label,
-              // While another day loads, the previous day's counts must not show under the new date.
-              value: rep.loading ? "…" : rep.data!.rows.filter((r) => has(String(r.issues ?? "").split(", "))).length,
-            }))}
-          />
-        )}
         <Card pad={false}>
           <Table
             key={code}

@@ -49,8 +49,8 @@ function ImportPanel({ kind }: { kind: "punch" | "roster" }) {
       >
         {kind === "punch" && (
           <p className="muted" style={{ marginTop: 0 }}>
-            Columns: <code>external_id, punch_time, employee_code, enrolment_id, device_serial, direction, latitude, longitude</code>. Punch time with offset; employee code, or enrolment id with device serial.
-            <br />Or upload the biometric device's <b>Total Punches Report</b> exactly as exported: it is read as it is (outlet and total rows skipped, LEAVE rows ignored, each time in PUNCHES becomes a punch). Uploading the same day again adds no duplicates.
+            Columns: <code>external_id, punch_time, employee_code, enrolment_id, device_serial, direction, latitude, longitude, branch</code>. Punch time with offset; employee code, or enrolment id with device serial; branch = short code of where the punch was made (blank = the employee's master branch).
+            <br />Or upload the biometric device's <b>Total Punches Report</b> exactly as exported: it is read as it is (outlet and total rows skipped, LEAVE rows ignored, each time in PUNCHES becomes a punch at the branch matching the outlet name). Uploading the same day again adds no duplicates.
           </p>
         )}
         <div className="row">

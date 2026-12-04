@@ -13,6 +13,9 @@
 //! * The device's Shift / Start / End columns are its own default (GENERAL 04:00–23:59) and are ignored: the app
 //!   detects the shift from the punches.
 //! * external_id = DEV-<code>-<yyyymmdd>-<hhmm>, so uploading the same day again adds no duplicate punches.
+//! * The Outlet is matched to a branch by short code or by name, ignoring case, spaces and punctuation
+//!   ("TOWN - A4" = "Town (A4)"), so the punch is recorded at that branch. An outlet that matches no branch leaves
+//!   the branch blank: the punch then counts at the employee's master branch.
 
 use shared::AppError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,14 +55,28 @@ pub(crate) struct Converted {
     pub csv: Vec<u8>,
     pub punches: usize,
     pub employees: usize,
+    /// Outlets that matched no branch (their punches go to the master branch).
+    pub unmatched: Vec<String>,
 }
 
-/// The report as punch-import CSV. `offset` is the local UTC offset the device times are in, e.g. "+05:30".
-pub(crate) fn to_punch_csv(rows: &[Vec<String>], offset: &str) -> Result<Converted, AppError> {
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The branch short code an outlet name stands for, from (short_code, name) pairs.
+fn branch_for(outlet: &str, branches: &[(String, String)]) -> Option<String> {
+    let o = squash(outlet);
+    (!o.is_empty()).then(|| branches.iter().find(|(code, name)| squash(code) == o || squash(name) == o).map(|(c, _)| c.clone())).flatten()
+}
+
+/// The report as punch-import CSV. `offset` is the local UTC offset the device times are in, e.g. "+05:30";
+/// `branches` are the organisation's (short_code, name) pairs.
+pub(crate) fn to_punch_csv(rows: &[Vec<String>], offset: &str, branches: &[(String, String)]) -> Result<Converted, AppError> {
     let bad = |m: String| AppError::unprocessable("wrong_template", "Device report not readable", m);
-    let (head, [c_date, _c_outlet, c_code, c_punch]) = header(rows).ok_or_else(|| bad("The column header row was not found".into()))?;
-    // (date, code) -> minutes punched
-    let mut days: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let (head, [c_date, c_outlet, c_code, c_punch]) = header(rows).ok_or_else(|| bad("The column header row was not found".into()))?;
+    // (date, code) -> minute punched -> branch short code ("" = master branch). The first outlet listed keeps a minute.
+    let mut days: BTreeMap<(String, String), BTreeMap<String, String>> = BTreeMap::new();
+    let mut unmatched = BTreeSet::new();
     for (i, r) in rows.iter().enumerate().skip(head + 1) {
         let cell = |c: usize| r.get(c).map(|s| s.trim()).unwrap_or("");
         let date = cell(c_date);
@@ -75,18 +92,24 @@ pub(crate) fn to_punch_csv(rows: &[Vec<String>], offset: &str) -> Result<Convert
         if punches.is_empty() || punches.eq_ignore_ascii_case("leave") {
             continue;
         }
+        let outlet = cell(c_outlet);
+        let branch = branch_for(outlet, branches).unwrap_or_else(|| {
+            unmatched.insert(outlet.to_string());
+            String::new()
+        });
         for t in punches.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-            set.insert(hhmm(t).ok_or_else(|| bad(format!("Row {}: \"{t}\" is not a time", i + 1)))?);
+            let m = hhmm(t).ok_or_else(|| bad(format!("Row {}: \"{t}\" is not a time", i + 1)))?;
+            set.entry(m).or_insert_with(|| branch.clone());
         }
     }
     let mut w = csv::Writer::from_writer(Vec::new());
-    w.write_record(["external_id", "punch_time", "employee_code"]).map_err(|_| AppError::internal())?;
+    w.write_record(["external_id", "punch_time", "employee_code", "branch"]).map_err(|_| AppError::internal())?;
     let mut punches = 0;
     let mut employees = BTreeSet::new();
     for ((date, code), times) in &days {
-        for t in times {
+        for (t, branch) in times {
             let id = format!("DEV-{code}-{}-{}", date.replace('-', ""), t.replace(':', ""));
-            w.write_record([id, format!("{date}T{t}:00{offset}"), code.clone()]).map_err(|_| AppError::internal())?;
+            w.write_record([id, format!("{date}T{t}:00{offset}"), code.clone(), branch.clone()]).map_err(|_| AppError::internal())?;
             punches += 1;
             employees.insert(code);
         }
@@ -95,7 +118,7 @@ pub(crate) fn to_punch_csv(rows: &[Vec<String>], offset: &str) -> Result<Convert
         return Err(bad("The report has no punches".into()));
     }
     let csv = w.into_inner().map_err(|_| AppError::internal())?;
-    Ok(Converted { csv, punches, employees: employees.len() })
+    Ok(Converted { csv, punches, employees: employees.len(), unmatched: unmatched.into_iter().collect() })
 }
 
 #[cfg(test)]
@@ -118,13 +141,25 @@ mod tests {
             r(&["2026-12-01", "KTC", "4062", "Dhanush", "GENERAL", "09:30, 22:20"]),
         ];
         assert!(is_device_report(&rows));
-        let c = to_punch_csv(&rows, "+05:30").unwrap();
+        let branches = vec![("TWN".to_string(), "Town".to_string()), ("KTC".to_string(), "K.T.C".to_string())];
+        let c = to_punch_csv(&rows, "+05:30", &branches).unwrap();
         let text = String::from_utf8(c.csv).unwrap();
         assert_eq!(c.punches, 3);
         assert_eq!(c.employees, 1);
-        assert!(text.contains("DEV-4062-20261201-0509,2026-12-01T05:09:00+05:30,4062"));
-        assert!(text.contains("DEV-4062-20261201-2220"));
+        assert!(c.unmatched.is_empty());
+        assert!(text.contains("DEV-4062-20261201-0509,2026-12-01T05:09:00+05:30,4062,TWN"));
+        assert!(text.contains("DEV-4062-20261201-0930,2026-12-01T09:30:00+05:30,4062,TWN")); // first outlet keeps the minute
+        assert!(text.contains("DEV-4062-20261201-2220,2026-12-01T22:20:00+05:30,4062,KTC"));
         assert!(!text.contains(",17\n"));
+    }
+
+    #[test]
+    fn outlet_names_match_branches() {
+        let b = vec![("TWN".to_string(), "Town (A4)".to_string()), ("NBS".to_string(), "New Busstand".to_string())];
+        assert_eq!(branch_for("TOWN - A4", &b).as_deref(), Some("TWN"));
+        assert_eq!(branch_for("NEW BUSSTAND", &b).as_deref(), Some("NBS"));
+        assert_eq!(branch_for("nbs", &b).as_deref(), Some("NBS"));
+        assert_eq!(branch_for("MADURAI", &b), None);
     }
 
     #[test]

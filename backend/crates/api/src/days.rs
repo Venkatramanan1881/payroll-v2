@@ -565,12 +565,22 @@ pub(crate) async fn sweep(s: &AppState, org: Uuid) -> Result<usize, String> {
         .await
         .map_err(|e| e.to_string())?;
     t.commit().await.map_err(|e| e.to_string())?;
+    // A few employees at a time: each day takes its own lock, and the pool keeps room for live requests.
     let mut changed = 0;
-    for e in ids {
-        changed += recalc_range(s, org, e, from, to, "nightly sweep").await?;
+    for chunk in ids.chunks(SWEEP_AT_ONCE) {
+        let mut set = tokio::task::JoinSet::new();
+        for e in chunk.iter().copied() {
+            let s = s.clone();
+            set.spawn(async move { recalc_range(&s, org, e, from, to, "nightly sweep").await });
+        }
+        for r in set.join_all().await {
+            changed += r?;
+        }
     }
     Ok(changed)
 }
+
+const SWEEP_AT_ONCE: usize = 5;
 
 // ---------- DY1 / M3 list ----------
 

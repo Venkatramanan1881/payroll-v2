@@ -23,7 +23,9 @@ use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-const PUNCH_COLS: [&str; 8] = ["external_id", "punch_time", "employee_code", "enrolment_id", "device_serial", "direction", "latitude", "longitude"];
+const PUNCH_COLS: [&str; 9] = [
+    "external_id", "punch_time", "employee_code", "enrolment_id", "device_serial", "direction", "latitude", "longitude", "branch",
+];
 const ROSTER_COLS: [&str; 4] = ["employee_code", "work_date", "shift_code", "weekly_off"];
 const PUNCH_IMPORT: &str = "attendance.punch.import";
 const ROSTER_MANAGE: &str = "attendance.roster.manage";
@@ -155,8 +157,11 @@ pub async fn punch_upload(State(state): State<AppState>, mut ctx: Ctx, headers: 
         if device_report::is_device_report(&rows) {
             ctx.scope(PUNCH_IMPORT)?;
             let offset = local_offset(&mut ctx).await?;
-            let c = device_report::to_punch_csv(&rows, &offset)?;
-            tracing::info!(punches = c.punches, employees = c.employees, "device punch report converted");
+            let branches: Vec<(String, String)> = sqlx::query_as("SELECT short_code, name FROM app.branches WHERE state = 'active'")
+                .fetch_all(&mut *ctx.tx)
+                .await?;
+            let c = device_report::to_punch_csv(&rows, &offset, &branches)?;
+            tracing::info!(punches = c.punches, employees = c.employees, unmatched = ?c.unmatched, "device punch report converted");
             return store(state, ctx, &headers, Kind::Punch, &c.csv, "POST /v1/attendance/punch-imports").await;
         }
     }
@@ -531,6 +536,7 @@ struct Seen {
     by_code: HashMap<String, Option<Uuid>>,
     allowed: HashMap<Uuid, bool>,
     import_on: HashMap<(Uuid, NaiveDate), bool>,
+    branches: HashMap<String, Option<Uuid>>,
 }
 
 /// A punch row that passed every check, ready to write.
@@ -704,9 +710,27 @@ async fn punch_check(c: &mut Ctx, em: &EmSettings, row: &Cells, seen: &mut Seen)
     if !in_scope {
         return Ok(Err(row_err(None, "employee_code", "not_found", "No such employee in your scope")));
     }
-    let Some((_, master, _, work_date)) = crate::punches::placement(&mut c.tx, emp, at).await? else {
+    let Some((_, mut master, _, work_date)) = crate::punches::placement(&mut c.tx, emp, at).await? else {
         return Ok(Err(row_err(Some(emp), "punch_time", "outside_employment", "There is no employment on that date")));
     };
+    // The branch the punch was made at (e.g. the outlet in a device report); blank = the employee's master branch.
+    if let Some(code) = get(row, "branch") {
+        let b = match seen.branches.get(&code.to_lowercase()) {
+            Some(b) => *b,
+            None => {
+                let b: Option<Uuid> = sqlx::query_scalar("SELECT id FROM app.branches WHERE lower(short_code) = lower($1) AND state = 'active'")
+                    .bind(code)
+                    .fetch_optional(&mut *c.tx)
+                    .await?;
+                seen.branches.insert(code.to_lowercase(), b);
+                b
+            }
+        };
+        match b {
+            Some(b) => master = b,
+            None => return Ok(Err(row_err(Some(emp), "branch", "not_found", "No active branch with this short code"))),
+        }
+    }
     let import_on = match seen.import_on.get(&(emp, work_date)) {
         Some(on) => *on,
         None => {

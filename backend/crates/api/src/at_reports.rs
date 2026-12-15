@@ -143,7 +143,7 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
                 &p,
                 &format!("jsonb_build_object({EMP}) || jsonb_object_agg(d.work_date::text, CASE d.status WHEN 'present' THEN 'P' WHEN 'half_day' THEN 'HD'
                     WHEN 'absent' THEN 'A' WHEN 'absent_pending' THEN 'A?' WHEN 'weekly_off' THEN 'WO' WHEN 'holiday' THEN 'H'
-                    WHEN 'holiday_unpaid' THEN 'HU' ELSE 'LL' END)"),
+                    WHEN 'holiday_unpaid' THEN 'HU' WHEN 'leave' THEN 'L' ELSE 'LL' END)"),
                 days_join(&p),
                 "GROUP BY e.id, e.employee_code, e.full_name ORDER BY e.employee_code",
             )
@@ -166,12 +166,12 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
         },
         // r4 missed punches, with the regularisations raised for that date.
         "r4" => Report {
-            columns: cols(&["work_date", "employee_code", "full_name", "branch", "status", "first_in", "last_out", "finalised", "regularisations"]),
+            columns: cols(&["work_date", "employee_code", "full_name", "branch", "status", "first_in", "last_out", "reviewed", "regularisations"]),
             rows: scoped(
                 ctx,
                 &p,
                 &format!("jsonb_build_object('work_date', d.work_date, {EMP}, 'branch', {BRANCH}, 'status', d.status, 'first_in', {fi},
-                    'last_out', {lo}, 'finalised', d.finalised_at IS NOT NULL,
+                    'last_out', {lo}, 'reviewed', EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL),
                     'regularisations', (SELECT string_agg(q.kind || ': ' || q.state, ', ' ORDER BY q.created_at) FROM app.regularisation_requests q
                                         WHERE q.employee_id = e.id AND q.work_date = d.work_date))", fi = local("d.first_in"), lo = local("d.last_out")),
                 days_join(&p),
@@ -476,7 +476,7 @@ pub async fn dashboard(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<
         &all,
         "jsonb_build_object('branch', (SELECT jsonb_build_object('id', b.id, 'short_code', b.short_code, 'name', b.name) FROM app.branches b WHERE b.id = d.branch_id),
             'present', count(*) FILTER (WHERE d.status IN ('present', 'half_day')), 'absent', count(*) FILTER (WHERE d.status IN ('absent', 'absent_pending')),
-            'late', count(*) FILTER (WHERE d.late_mark), 'on_leave', 0, 'missed_punches', count(*) FILTER (WHERE 'missed_punch' = ANY (d.flags)))",
+            'late', count(*) FILTER (WHERE d.late_mark), 'on_leave', count(*) FILTER (WHERE d.status = 'leave'), 'missed_punches', count(*) FILTER (WHERE 'missed_punch' = ANY (d.flags)))",
         |qb| {
             qb.push(" JOIN app.day_results d ON d.employee_id = e.id AND d.is_current AND d.work_date = ").push_bind(day);
         },
@@ -491,6 +491,7 @@ pub async fn dashboard(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<
             'punch_reviews', coalesce(sum((SELECT count(*) FROM app.punch_reviews r WHERE r.employee_id = e.id AND r.state = 'pending')), 0),
             'regularisations', coalesce(sum((SELECT count(*) FROM app.regularisation_requests q
                                              WHERE q.employee_id = e.id AND q.state IN ('pending', 'escalated'))), 0),
+            'leave_requests', coalesce(sum((SELECT count(*) FROM app.leave_requests q WHERE q.employee_id = e.id AND q.state IN ('pending', 'escalated'))), 0),
             'offline', (SELECT count(*) FROM app.devices WHERE state = 'active' AND NOT is_online))",
         |_| {},
         "",
@@ -501,7 +502,7 @@ pub async fn dashboard(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<
     Ok(Json(json!({
         "date": day,
         "branches": branches,
-        "pending_approvals": { "punch_reviews": c["punch_reviews"], "regularisations": c["regularisations"] },
+        "pending_approvals": { "punch_reviews": c["punch_reviews"], "regularisations": c["regularisations"], "leave_requests": c["leave_requests"] },
         "devices_offline": c["offline"],
     })))
 }

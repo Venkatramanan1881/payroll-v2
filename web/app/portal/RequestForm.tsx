@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, ErrorBox, Field, Modal, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi } from "@/lib/hooks";
+import { DateInput, TimeInput } from "@/components/DateTime";
 
 export type Features = {
   regularisation: { enabled: boolean; kinds: string[]; limit: number | null; used: number; window_days: number | null };
@@ -57,7 +58,7 @@ export function RequestForm({ date, features, onClose, onDone }: { date?: string
       </p>
       <div className="grid2">
         <Field label="Date" name="work_date" error={act.error}>
-          <input type="date" max={today()} value={f.work_date} onChange={(e) => set("work_date")(e.target.value)} />
+          <DateInput max={today()} value={f.work_date} onChange={(e) => set("work_date")(e.target.value)} />
         </Field>
         <Field label="What happened" name="kind" error={act.error}>
           <Select value={f.kind} onChange={set("kind")} options={kinds} />
@@ -80,12 +81,12 @@ export function RequestForm({ date, features, onClose, onDone }: { date?: string
           <>
             {kind.in && (
               <Field label={f.kind === "late" ? "Actual in time" : "In time"} name="requested" error={act.error}>
-                <input type="time" value={f.in_time} onChange={(e) => set("in_time")(e.target.value)} />
+                <TimeInput value={f.in_time} onChange={(e) => set("in_time")(e.target.value)} />
               </Field>
             )}
             {kind.out && (
               <Field label={f.kind === "early" ? "Actual out time" : "Out time"} name={kind.in ? undefined : "requested"} error={act.error}>
-                <input type="time" value={f.out_time} onChange={(e) => set("out_time")(e.target.value)} />
+                <TimeInput value={f.out_time} onChange={(e) => set("out_time")(e.target.value)} />
               </Field>
             )}
           </>

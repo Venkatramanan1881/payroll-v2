@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Pill, Select, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
+import { DateInput } from "@/components/DateTime";
 
 type PolicySet = { id: string; name: string; is_default: boolean; state: string; version: number; active_version: { id: string; valid_from: string } | null; assignments_count: number };
 
@@ -53,7 +54,7 @@ function CreateSet({ sets, onClose, onDone }: { sets: PolicySet[]; onClose: () =
     <Modal open title="New policy set" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Create draft</Button></>}>
       <div className="grid2">
         <Field label="Name" name="name" error={act.error}><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="First version starts" name="valid_from" error={act.error}><input type="date" value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} /></Field>
+        <Field label="First version starts" name="valid_from" error={act.error}><DateInput value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} /></Field>
         <Field label="Copy settings from" name="copy_from_policy_set_id" error={act.error} wide>
           <Select value={f.copy_from_policy_set_id} onChange={(v) => setF({ ...f, copy_from_policy_set_id: v })} options={sets.map((s) => ({ value: s.id, label: s.name }))} placeholder="Defaults" />
         </Field>

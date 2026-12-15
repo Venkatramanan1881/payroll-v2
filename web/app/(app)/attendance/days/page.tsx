@@ -1,26 +1,45 @@
 "use client";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, mins, PageHead, Pill, Table, TabTools } from "@/components/ui";
-import { today, useApi } from "@/lib/hooks";
+import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, Icon, mins, Modal, PageHead, Pill, Select, Table, TabTools, useDraft } from "@/components/ui";
+import { today, useApi, useCan } from "@/lib/hooks";
+import { ImportPanel } from "../_import";
 import { addDays } from "../_shared";
 import { Day, DayDetail } from "./DayDetail";
+import { DateInput } from "@/components/DateTime";
 
 
+/** Every calculated day. Opened from the daily review (?date=) on that one date. State: ok, to review or reviewed. */
 export default function Days() {
-  const [f, setF] = useState({ from: addDays(today(), -6), to: today(), });
+  const date = useSearchParams().get("date");
+  const [f, setF] = useState({ from: date ?? addDays(today(), -6), to: date ?? today(), state: "" });
   const [cursor, setCursor] = useState<string | undefined>();
   const list = useApi<{ items: Day[]; next_cursor: string | null }>("/attendance/days", { ...f, cursor });
   const [open, setOpen] = useState<Day | null>(null);
-  const set = (k: string) => (v: string) => {
-    setF({ ...f, [k]: v });
-    setCursor(undefined);
-  };
+  const can = useCan();
+  const [importing, setImporting] = useState(false);
+  // Filters apply on Submit.
+  const dr = useDraft(f, (v) => { setF(v); setCursor(undefined); });
+  const set = (k: string) => (v: string) => dr.setDraft({ ...dr.draft, [k]: v });
   return (
     <>
-      <PageHead title="Daily attendance" />
+      <PageHead title="Daily attendance">
+        {can("attendance.punch.import") && <Button icon="upload_file" onClick={() => setImporting(true)}>Import</Button>}
+      </PageHead>
+      {importing && (
+        <Modal open wide title="Import attendance" onClose={() => { setImporting(false); list.reload(); }}>
+          <ImportPanel kind="punch" next={<Link className="btn main" href="/attendance/exceptions"><Icon name="fact_check" /> Review attendance</Link>} />
+        </Modal>
+      )}
       <TabTools>
-        <Field label="From"><input type="date" value={f.from} onChange={(e) => set("from")(e.target.value)} /></Field>
-        <Field label="To"><input type="date" value={f.to} onChange={(e) => set("to")(e.target.value)} /></Field>
+        <Field label="From"><DateInput value={dr.draft.from} onChange={(e) => set("from")(e.target.value)} /></Field>
+        <Field label="To"><DateInput value={dr.draft.to} onChange={(e) => set("to")(e.target.value)} /></Field>
+        <Field label="State">
+          <Select value={dr.draft.state} onChange={set("state")} placeholder="Any"
+            options={[{ value: "ok", label: "OK" }, { value: "to_review", label: "To review" }, { value: "reviewed", label: "Reviewed" }]} />
+        </Field>
+        {dr.submit}
       </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>
@@ -40,7 +59,7 @@ export default function Days() {
             { h: "Late", c: (d) => (d.late_minutes ? `${d.late_minutes}m` : "—"), right: true },
             { h: "Early", c: (d) => (d.early_minutes ? `${d.early_minutes}m` : "—"), right: true },
             { h: "Flags", c: (d) => d.flags.map((x) => <Pill key={x} value={x} />) },
-            { h: "State", c: (d) => <Pill value={d.state} /> },
+            { h: "State", c: (d) => <><Pill value={d.state} />{d.review && <> <Pill value={d.review.outcome} /></>}</> },
           ]}
         />
       </Card>

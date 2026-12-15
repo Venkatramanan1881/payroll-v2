@@ -14,6 +14,8 @@ export type SettingMeta = {
   desc?: string;
   /** Settings with the same section are shown together under that heading. */
   section?: string;
+  /** Display names for enum values (otherwise the value, made readable). */
+  labels?: Record<string, string>;
   /** Checkbox list for an array setting (instead of a JSON box). */
   options?: string[];
   /** Hide the row unless this returns true for the current values. */
@@ -83,7 +85,7 @@ export function SettingsForm({
         </div>
       );
     }
-    if (m.enum) return <Select disabled={readOnly} value={String(v ?? "")} onChange={(x) => set(k, x)} options={m.enum.map((o) => ({ value: o, label: o }))} aria-label={title} />;
+    if (m.enum) return <Select disabled={readOnly} value={String(v ?? "")} onChange={(x) => set(k, x)} options={m.enum.map((o) => ({ value: o, label: m.labels?.[o] ?? o }))} aria-label={title} />;
     if (type === "boolean") return <Switch on={!!v} disabled={readOnly} onChange={(x) => set(k, x)} label={title} />;
     if (type === "integer" || type === "number")
       return <input type="number" aria-label={title} disabled={readOnly} value={v == null ? "" : String(v)} onChange={(e) => set(k, e.target.value === "" ? null : Number(e.target.value))} />;

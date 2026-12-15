@@ -3,8 +3,10 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, ErrorBox, Field, PageHead, PhoneInput, Select } from "@/components/ui";
 import { api } from "@/lib/api";
-import { today, useAction, useApi } from "@/lib/hooks";
+import { today, useAction, useApi, useCan } from "@/lib/hooks";
+import { JoinerCredit, joinsMidPeriod } from "@/components/JoinerCredit";
 import { Job, JOB_REQUIRED, JobFields } from "../parts";
+import { DateInput } from "@/components/DateTime";
 
 const blank = (o: Record<string, any>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "" && v != null));
 
@@ -12,7 +14,12 @@ const blank = (o: Record<string, any>) => Object.fromEntries(Object.entries(o).f
 export default function NewEmployee() {
   const router = useRouter();
   const act = useAction();
-  const settings = useApi<{ groups: { EM: { employee_code_mode: string; mandatory_fields?: string[] } } }>("/org/settings");
+  const settings = useApi<{ groups: { EM: { employee_code_mode: string; mandatory_fields?: string[] }; OR?: { leave_year_start_month?: number } } }>("/org/settings");
+  const can = useCan();
+  // LM-04: credited leave types, for the joiner pop-up after saving.
+  const leaveTypes = useApi<{ items: { code: string; name: string; credit_method: string; paid: boolean }[] }>(can("leave.manage") ? "/leave/types" : null, { state: "active" });
+  const credited = (leaveTypes.data?.items ?? []).filter((t) => t.paid && t.credit_method !== "none");
+  const [joiner, setJoiner] = useState<{ id: string } | null>(null);
   const manual = settings.data?.groups.EM.employee_code_mode === "manual";
   // Always required, plus what EM-02 makes mandatory. Marked with * on the form.
   const extra = settings.data?.groups.EM.mandatory_fields ?? [];
@@ -34,13 +41,28 @@ export default function NewEmployee() {
           },
         }),
       )
-      .then((r) => r && (setOpening(true), router.push(`/employees/${r.id}`)));
+      .then((r) => {
+        if (!r) return;
+        // A mid-month or mid-year joiner: ask HR how much leave the first stretch gets before opening the record.
+        if (credited.length && joinsMidPeriod(e.joining_date, settings.data?.groups.OR?.leave_year_start_month ?? 1)) return setJoiner({ id: r.id });
+        setOpening(true);
+        router.push(`/employees/${r.id}`);
+      });
 
   const err = act.error;
   // Stays on until the new employee page opens, so the button never looks idle in between.
   const working = act.busy || opening;
   return (
     <>
+      {joiner && (
+        <JoinerCredit
+          employeeId={joiner.id}
+          name={p.full_name ?? "The new employee"}
+          joining={e.joining_date}
+          types={credited}
+          onDone={() => (setOpening(true), router.push(`/employees/${joiner.id}`))}
+        />
+      )}
       <PageHead title="New employee">
         <Button onClick={() => router.back()}>Cancel</Button>
         <Button kind="main" icon={working ? "progress_activity" : "person_add"} className={working ? "busy" : ""} onClick={save} disabled={working}>
@@ -62,7 +84,7 @@ export default function NewEmployee() {
             <PhoneInput value={p.mobile} onChange={(v) => setP({ ...p, mobile: v })} />
           </Field>
           <Field label="Date of birth" name="personal.date_of_birth" error={err} required={must("date_of_birth")}>
-            <input type="date" {...pf("date_of_birth")} />
+            <DateInput value={p.date_of_birth ?? ""} onChange={(e) => setP({ ...p, date_of_birth: e.target.value })} />
           </Field>
           <Field label="Gender" name="personal.gender" error={err} required={must("gender")}>
             <Select value={p.gender} onChange={(v) => setP({ ...p, gender: v })} options={["female", "male", "other"].map((g) => ({ value: g, label: g }))} placeholder="Choose…" />
@@ -84,14 +106,14 @@ export default function NewEmployee() {
         </Section>
         <Section title="Employment" desc="When the employee starts. Probation uses the default length unless you set an end date.">
           <Field label="Joining date" name="joining_date" error={err} required>
-            <input type="date" value={e.joining_date} onChange={(x) => setE({ ...e, joining_date: x.target.value })} />
+            <DateInput value={e.joining_date} onChange={(x) => setE({ ...e, joining_date: x.target.value })} />
           </Field>
           <Field label="Initial status" name="initial_status" error={err} required>
             <Select value={e.initial_status} onChange={(v) => setE({ ...e, initial_status: v })} options={[{ value: "active", label: "Active" }, { value: "probation", label: "Probation" }]} />
           </Field>
           {e.initial_status === "probation" && (
             <Field label="Probation end date" name="probation_end_date" error={err} required={must("probation_end_date")}>
-              <input type="date" value={e.probation_end_date} onChange={(x) => setE({ ...e, probation_end_date: x.target.value })} />
+              <DateInput value={e.probation_end_date} onChange={(x) => setE({ ...e, probation_end_date: x.target.value })} />
             </Field>
           )}
         </Section>

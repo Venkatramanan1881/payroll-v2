@@ -123,6 +123,9 @@ export async function api<T = any>(path: string, opts: Opts = {}, retried = fals
     method,
     headers,
     body: opts.body === undefined ? undefined : isForm ? (opts.body as FormData) : JSON.stringify(opts.body),
+  }).catch(() => {
+    // No answer at all (offline, server down): status 0, which the error box words as a connection problem.
+    throw new ApiError(0, "network", "Can't reach the server", "");
   });
   if (r.status === 401 && !opts.anonymous && !retried && (await refresh())) return api<T>(path, opts, true);
   if (r.status === 401 && !opts.anonymous) {

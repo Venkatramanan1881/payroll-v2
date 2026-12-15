@@ -377,6 +377,47 @@ pub async fn reactivate(v: Vendor, Path(id): Path<Uuid>, headers: HeaderMap, Bod
     set_state(v, id, &headers, raw, "active").await
 }
 
+/// How long a vendor's sign-in to a client organisation lasts. It cannot be extended by refreshing.
+pub const SUPPORT_SESSION_MINUTES: i64 = 60;
+
+/// Vendor console "Log in": opens a session in the organisation as its first active organisation admin.
+/// shortcut: no client approval or dedicated support user yet (VC-R6 / TB-01 want both); the session is
+/// time-boxed and every sign-in is in the organisation's audit log with the vendor user who did it.
+pub async fn sign_in_to_org(State(state): State<AppState>, mut v: Vendor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let found = sqlx::query("SELECT short_code, name FROM app.organisations WHERE id = $1").bind(id).fetch_optional(&mut *v.tx).await?;
+    let Some(org) = found else {
+        return Err(AppError::new(404, "not_found", "Not found", "No such organisation").into());
+    };
+    let vendor_email: String = sqlx::query_scalar("SELECT email FROM app.vendor_users WHERE id = $1").bind(v.id).fetch_one(&mut *v.tx).await?;
+    as_tenant(&mut v.tx, id).await?;
+    let admin = sqlx::query(
+        "SELECT u.id, coalesce(u.email, u.display_name) AS who FROM app.users u
+         JOIN app.user_roles ur ON ur.user_id = u.id AND ur.org_id = u.org_id
+         JOIN app.roles r ON r.id = ur.role_id AND r.builtin_key = 'org_admin' AND r.state = 'active'
+         WHERE u.org_id = $1 AND u.state = 'active'
+         ORDER BY u.created_at LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *v.tx)
+    .await?
+    .ok_or_else(|| AppError::new(409, "no_admin", "No administrator", "This organisation has no active administrator to sign in as"))?;
+    let user: Uuid = admin.get("id");
+    let who: String = admin.get("who");
+    let mut body = crate::auth::open_session_for(&mut v.tx, &state, id, user, "admin", None, SUPPORT_SESSION_MINUTES).await?;
+    v.audit(
+        id,
+        "support.sign_in",
+        None,
+        Some(json!({ "vendor_user": vendor_email, "signed_in_as": user, "minutes": SUPPORT_SESSION_MINUTES })),
+        Some("Vendor console sign-in"),
+    )
+    .await?;
+    v.tx.commit().await?;
+    body["organisation"] = json!({ "id": id, "short_code": org.get::<String, _>("short_code"), "name": org.get::<String, _>("name") });
+    body["signed_in_as"] = json!(who);
+    Ok(Json(body).into_response())
+}
+
 /// V4, SM-9: Active ⇄ Suspended. While suspended its users can only view (VC-R4, enforced in Ctx).
 async fn set_state(mut v: Vendor, id: Uuid, headers: &HeaderMap, raw: Value, to: &str) -> ApiResult<Response> {
     let reason = parse::<Reason>(raw)?.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());

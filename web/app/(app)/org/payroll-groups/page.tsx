@@ -4,6 +4,7 @@ import { Button, Card, ErrorBox, Field, Modal, MultiSelect, Opt, PageHead, Pill,
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches, useEmployeeOptions, useList } from "@/lib/lookups";
+import { DateInput } from "@/components/DateTime";
 
 type Group = {
   id: string;
@@ -88,7 +89,7 @@ function Assign({ g, onClose }: { g: Group; onClose: () => void }) {
           <Tabs value={mode} onChange={setMode} tabs={[{ value: "employees", label: "Pick employees" }, { value: "rule", label: "By rule" }]} />
           <div className="grid2">
             <Field label="Effective from" name="effective_from" error={act.error}>
-              <input type="date" value={f.effective_from} onChange={(e) => set("effective_from")(e.target.value)} />
+              <DateInput value={f.effective_from} onChange={(e) => set("effective_from")(e.target.value)} />
             </Field>
             <Field label="Reason" name="reason" error={act.error}>
               <input value={f.reason} onChange={(e) => set("reason")(e.target.value)} />
@@ -215,7 +216,7 @@ export default function PayrollGroups() {
           )}
           {f.pay_frequency === "bi_weekly" && (
             <Field label="First day of any cycle" name="cycle_anchor" error={act.error}>
-              <input type="date" value={f.cycle_anchor} onChange={(e) => setF({ ...f, cycle_anchor: e.target.value })} />
+              <DateInput value={f.cycle_anchor} onChange={(e) => setF({ ...f, cycle_anchor: e.target.value })} />
             </Field>
           )}
         </div>

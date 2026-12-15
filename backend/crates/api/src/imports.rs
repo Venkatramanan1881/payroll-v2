@@ -12,7 +12,7 @@ use axum::extract::{Multipart, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use calamine::{open_workbook_from_rs, Data, DataType, Reader, Xlsx};
+use calamine::{open_workbook_from_rs, Data, DataType, Reader, Xls, Xlsx};
 use chrono::NaiveDate;
 use payroll_core::settings::CodeMode;
 use serde_json::{json, Map, Value};
@@ -91,14 +91,35 @@ fn cell_text(d: &Data) -> String {
         Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", *f as i64),
         Data::Float(f) => f.to_string(),
         Data::Bool(b) => b.to_string(),
-        Data::DateTime(_) => d.as_datetime().map(|t| t.date().to_string()).unwrap_or_default(),
+        // A date cell reads as YYYY-MM-DD; one with a time of day as "YYYY-MM-DD HH:MM:SS", a time-only cell as
+        // "HH:MM:SS" (attendance exports keep punch times in Excel time cells).
+        Data::DateTime(_) => d
+            .as_datetime()
+            .map(|t| {
+                use chrono::{Datelike, Timelike};
+                if t.year() < 1901 {
+                    t.time().format("%H:%M:%S").to_string()
+                } else if t.time().num_seconds_from_midnight() == 0 {
+                    t.date().to_string()
+                } else {
+                    t.format("%Y-%m-%d %H:%M:%S").to_string()
+                }
+            })
+            .unwrap_or_default(),
+        Data::DateTimeIso(s) if s.len() > 10 && !s.ends_with("00:00:00") => s.replace('T', " "),
         Data::DateTimeIso(s) => s.chars().take(10).collect(),
         _ => String::new(),
     }
 }
 
-/// All rows of the first sheet as trimmed text. A file starting "PK" is read as .xlsx, anything else as CSV.
+/// All rows of the first sheet as trimmed text. A file starting "PK" is read as .xlsx, an OLE file as the older
+/// .xls (what eSSL and other attendance software still export), anything else as CSV.
 pub(crate) fn read_sheet(bytes: &[u8]) -> Result<Vec<Vec<String>>, AppError> {
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        let mut book: Xls<_> = open_workbook_from_rs(std::io::Cursor::new(bytes)).map_err(|_| unreadable("Not a readable .xls file"))?;
+        let range = book.worksheet_range_at(0).ok_or_else(|| unreadable("The workbook has no sheet"))?.map_err(|_| unreadable("The first sheet can't be read"))?;
+        return Ok(range.rows().map(|r| r.iter().map(cell_text).collect()).collect());
+    }
     if bytes.starts_with(b"PK") {
         let mut book: Xlsx<_> = open_workbook_from_rs(std::io::Cursor::new(bytes)).map_err(|_| unreadable("Not a readable .xlsx file"))?;
         let range = book.worksheet_range_at(0).ok_or_else(|| unreadable("The workbook has no sheet"))?.map_err(|_| unreadable("The first sheet can't be read"))?;

@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, mins, PageHead, Pill, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, fmtDate, mins, PageHead, Pill, Table, TabTools, useDraft } from "@/components/ui";
 import { today, useApi, useCan } from "@/lib/hooks";
 import { Features, RequestForm } from "../RequestForm";
+import { DateInput } from "@/components/DateTime";
 
 type Day = {
   work_date: string; status: string; state: string;
@@ -17,6 +18,8 @@ const monthStart = () => today().slice(0, 8) + "01";
 export default function MyAttendance() {
   const can = useCan();
   const [f, setF] = useState({ from: monthStart(), to: today() });
+  // Filters apply on Submit.
+  const dr = useDraft(f, setF);
   const days = useApi<{ items: Day[] }>("/attendance/me/days", f);
   const features = useApi<Features>("/attendance/me/attendance/features");
   const [ask, setAsk] = useState<string | null>(null);
@@ -29,8 +32,9 @@ export default function MyAttendance() {
         {canAsk && <Button kind="main" icon="edit_calendar" onClick={() => setAsk("")}>Request a correction</Button>}
       </PageHead>
       <TabTools>
-        <Field label="From"><input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></Field>
-        <Field label="To"><input type="date" value={f.to} max={today()} onChange={(e) => setF({ ...f, to: e.target.value })} /></Field>
+        <Field label="From"><DateInput value={dr.draft.from} onChange={(e) => dr.setDraft({ ...dr.draft, from: e.target.value })} /></Field>
+        <Field label="To"><DateInput value={dr.draft.to} max={today()} onChange={(e) => dr.setDraft({ ...dr.draft, to: e.target.value })} /></Field>
+        {dr.submit}
       </TabTools>
       {days.data && (
         <div className="row muted small" style={{ marginBottom: 12, gap: 16 }}>

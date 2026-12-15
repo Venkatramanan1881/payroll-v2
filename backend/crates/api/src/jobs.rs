@@ -63,13 +63,6 @@ pub async fn recalculate(State(s): State<AppState>, headers: HeaderMap, Body(raw
     Ok(Json(json!({ "changed": changed })))
 }
 
-/// J-AT1 (hourly): finalise days whose window has passed.
-pub async fn finalise(State(s): State<AppState>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Json<Value>> {
-    check_caller(&s, &headers)?;
-    let job: OrgJob = parse(raw)?;
-    Ok(Json(json!({ "finalised": crate::days::finalise(&s, job.org_id).await? })))
-}
-
 /// J-AT3 (nightly): RG-07 escalations and auto-decisions, then recalculate recent days (absent-pending turning absent, days without punches).
 pub async fn attendance_sweep(State(s): State<AppState>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Json<Value>> {
     check_caller(&s, &headers)?;
@@ -81,6 +74,15 @@ pub async fn attendance_sweep(State(s): State<AppState>, headers: HeaderMap, Bod
         AppError::internal()
     })?;
     Ok(Json(json!({ "changed": changed, "requests_actioned": requests })))
+}
+
+/// J-LV1 (nightly, 00:30): leave requests left undecided (LM-13), then leave credits and year end (LM-02–06).
+pub async fn leave_credits(State(s): State<AppState>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Json<Value>> {
+    check_caller(&s, &headers)?;
+    let job: OrgJob = parse(raw)?;
+    let requests = crate::leave::sweep(&s, job.org_id).await?;
+    let credits = crate::leave::run_credits(&s, job.org_id, None).await?;
+    Ok(Json(json!({ "requests_actioned": requests, "credits_posted": credits })))
 }
 
 #[derive(Deserialize)]
@@ -156,27 +158,30 @@ pub async fn fan_out(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
 }
 
 /// Dev only (no scheduler runs locally; started from main.rs with the outbox poller). Every organisation:
-/// J-AT1 finalise on every call, and once `nightly` is set, J-AT3 (regularisation sweep, then days of the last
-/// week recalculated, so "absent, day still open" becomes absent). One organisation failing doesn't stop the rest.
+/// Once `nightly` is set, J-AT3 (regularisation sweep, then days of the last week recalculated, so "absent, day
+/// still open" becomes absent). Days are no longer finalised daily (J-AT1 retired: the daily review settles them).
+/// One organisation failing doesn't stop the rest.
 pub async fn dev_attendance_jobs(s: &AppState, nightly: bool) -> Result<Value, sqlx::Error> {
     let orgs: Vec<Uuid> = sqlx::query_scalar("SELECT app.active_org_ids()").fetch_all(&s.pool).await?;
-    let (mut finalised, mut changed, mut failed) = (0u64, 0usize, Vec::new());
+    let (mut changed, mut failed) = (0usize, Vec::new());
     for org in &orgs {
         if nightly {
             if let Err(e) = crate::regularise::sweep(s, *org).await {
                 failed.push(json!({ "org_id": org, "job": "regularisation-sweep", "code": e.0.code }));
+            }
+            if let Err(e) = crate::leave::sweep(s, *org).await {
+                failed.push(json!({ "org_id": org, "job": "leave-sweep", "code": e.0.code }));
+            }
+            if let Err(e) = crate::leave::run_credits(s, *org, None).await {
+                failed.push(json!({ "org_id": org, "job": "leave-credits", "code": e.0.code }));
             }
             match crate::days::sweep(s, *org).await {
                 Ok(n) => changed += n,
                 Err(e) => failed.push(json!({ "org_id": org, "job": "attendance-sweep", "error": e })),
             }
         }
-        match crate::days::finalise(s, *org).await {
-            Ok(n) => finalised += n,
-            Err(e) => failed.push(json!({ "org_id": org, "job": "finalise", "code": e.0.code })),
-        }
     }
-    Ok(json!({ "organisations": orgs.len(), "finalised": finalised, "changed": changed, "failed": failed }))
+    Ok(json!({ "organisations": orgs.len(), "changed": changed, "failed": failed }))
 }
 
 /// Organisations run at once by J1; leaves 4 of the API's 10 pool connections for live requests.

@@ -668,3 +668,108 @@ pub async fn withdraw(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(r
 pub async fn cancel(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
     take_back(ctx, id, headers, raw, "approved", "cancelled").await
 }
+
+// ---------- The year's holidays, as one list (Holidays page) ----------
+
+/// GET /v1/attendance/holidays?year= — the year's holidays across the org's calendars, one row per date and name.
+/// `places` says which calendar holds each copy, with the calendar's version for If-Match on change or removal.
+pub async fn year_list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value>> {
+    can_view(&ctx)?;
+    let mut year: Option<i16> = None;
+    for (k, v) in query_pairs(raw)? {
+        match k.as_str() {
+            "year" => year = Some(v.parse().map_err(|_| bad_param("year", "A year such as 2026"))?),
+            _ => return Err(AppError::unprocessable("unknown_field", "Unknown query parameter", format!("`{k}` is not supported")).into()),
+        }
+    }
+    let year = year.ok_or_else(|| bad_param("year", "A year such as 2026"))?;
+    let items: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.date, x.name), '[]') FROM (
+           SELECT h.holiday_date AS date, h.name, h.kind::text AS kind,
+                  jsonb_agg(jsonb_build_object('calendar_id', c.id, 'id', h.id, 'version', c.row_version)) AS places
+           FROM app.holidays h JOIN app.holiday_calendars c ON c.id = h.calendar_id
+           WHERE c.year = $1 AND h.removed_at IS NULL GROUP BY h.holiday_date, h.name, h.kind) x",
+    )
+    .bind(year)
+    .fetch_one(&mut *ctx.tx)
+    .await?;
+    ctx.commit().await?;
+    Ok(Json(json!({ "year": year, "items": items })))
+}
+
+/// POST /v1/attendance/holidays {date, name, kind} — adds a holiday for every branch: to each of the year's calendars.
+/// The year's first calendar is made when there is none, and branches without a calendar for the year are put on it.
+pub async fn year_add(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
+    let scope = ctx.scope(MANAGE)?;
+    if !scope.org {
+        return Err(AppError::forbidden().into());
+    }
+    if let Some((s, b)) = ctx.idempotency_begin(&headers, "POST /v1/attendance/holidays", &raw).await? {
+        return Ok((StatusCode::from_u16(s).unwrap_or(StatusCode::OK), Json(b)).into_response());
+    }
+    let Value::Object(m) = raw else { return Err(bad_param("body", "Send a JSON object").into()) };
+    let Some(date) = m.get("date").and_then(Value::as_str).and_then(|s| s.parse::<NaiveDate>().ok()) else {
+        return Err(AppError::validation(vec![FieldError::new("date", "invalid_value", "Choose the date of the holiday")]).into());
+    };
+    let year = date.year();
+    let fields = holiday_fields(&m, year, None)?;
+    let mut cals: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM app.holiday_calendars WHERE year = $1 AND state = 'active' ORDER BY created_at, id")
+        .bind(year as i16)
+        .fetch_all(&mut *ctx.tx)
+        .await?;
+    let made = cals.is_empty();
+    if made {
+        let id: Uuid = sqlx::query_scalar("INSERT INTO app.holiday_calendars (org_id, year, name) VALUES ($1, $2, $3) RETURNING id")
+            .bind(ctx.org_id)
+            .bind(year as i16)
+            .bind(format!("Holidays {year}"))
+            .fetch_one(&mut *ctx.tx)
+            .await?;
+        ctx.audit(MANAGE, "holiday_calendar", id, None, Some(json!({ "year": year, "name": format!("Holidays {year}") })), None).await?;
+        cals.push(id);
+    }
+    // Every active branch gets the year's holidays: those without a calendar for the year go on the first one.
+    let linked: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO app.branch_calendars (org_id, branch_id, year, calendar_id)
+         SELECT $1, b.id, $2, $3 FROM app.branches b
+         WHERE b.state = 'active' AND NOT EXISTS (SELECT 1 FROM app.branch_calendars bc WHERE bc.branch_id = b.id AND bc.year = $2)
+         RETURNING branch_id",
+    )
+    .bind(ctx.org_id)
+    .bind(year as i16)
+    .bind(cals[0])
+    .fetch_all(&mut *ctx.tx)
+    .await?;
+    if !linked.is_empty() {
+        ctx.audit(MANAGE, "holiday_calendar", cals[0], None, Some(json!({ "branches_linked": linked, "year": year })), None).await?;
+        if !made {
+            // The calendar's earlier holidays are new to these branches.
+            let (from, to) = (NaiveDate::from_ymd_opt(year, 1, 1), NaiveDate::from_ymd_opt(year, 12, 31));
+            ctx.event("ScheduleChanged", "holiday_calendar", cals[0], json!({ "branch_ids": linked, "from": from, "to": to })).await?;
+        }
+    }
+    let mut added = 0;
+    for c in cals {
+        let (_, branches) = lock_calendar(&mut ctx.tx, c, None).await?;
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.holidays WHERE calendar_id = $1 AND holiday_date = $2 AND removed_at IS NULL)")
+            .bind(c)
+            .bind(date)
+            .fetch_one(&mut *ctx.tx)
+            .await?;
+        if taken {
+            continue;
+        }
+        let hid = insert_holiday(&mut ctx, c, &fields).await?;
+        holiday_changed(&mut ctx, c, &branches, &[date]).await?;
+        let doc = holiday_doc(&mut ctx.tx, hid).await?;
+        ctx.audit(MANAGE, "holiday", hid, None, Some(doc), None).await?;
+        added += 1;
+    }
+    if added == 0 {
+        return Err(AppError::conflict("holiday_exists_on_date", "Holiday exists on date", format!("There is already a holiday on {}", date.format("%d %b %Y"))).into());
+    }
+    let body = json!({ "date": date, "name": fields.1, "kind": fields.2, "calendars": added });
+    ctx.idempotency_finish(&headers, 201, &body).await?;
+    ctx.commit().await?;
+    Ok((StatusCode::CREATED, Json(body)).into_response())
+}

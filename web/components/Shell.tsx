@@ -7,6 +7,7 @@ import { useAccess, useApi, useCan } from "@/lib/hooks";
 import { locate, NAV } from "@/lib/nav";
 import { setTheme as saveTheme } from "@/lib/theme";
 import { GlobalSearch } from "./GlobalSearch";
+import { GooeyNav } from "./GooeyNav";
 import { Icon } from "./ui";
 
 /** Closes when a click lands outside `ref`, or on Escape. */
@@ -91,9 +92,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const can = useCan();
   const [drawer, setDrawer] = useState(false);
   const here = locate(path);
-  const tabs = here?.section.pages.filter((p) => !p.perm || can(...p.perm)) ?? [];
+  const tabs = here?.section.pages.filter((p) => !p.hidden && (!p.perm || can(...p.perm))) ?? [];
   // On narrow screens the top-bar menu scrolls sideways; keep the current page in view.
-  useEffect(() => { document.querySelector(".top-tabs a.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
+  useEffect(() => { document.querySelector('.top-gooey a[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
   const visible = NAV.map((s) => ({ ...s, pages: s.pages.filter((p) => !p.perm || can(...p.perm)) })).filter((s) => s.pages.length);
   const unread = useApi<{ unread_count: number }>("/attendance/me/notifications", { unread: true });
   useEffect(() => {
@@ -146,7 +147,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               {visible.map((s) => (
                 <div key={s.key}>
                   <div className="grp"><Icon name={s.icon} />{s.label}</div>
-                  {s.pages.map((p) => (
+                  {s.pages.filter((p) => !p.hidden).map((p) => (
                     <Link key={p.href} href={p.href} className={here?.page.href === p.href ? "on" : ""}>
                       <span>{p.label}</span>
                     </Link>
@@ -164,19 +165,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Icon name="menu" />
           </button>
           {/* The section's pages sit in the top bar; a one-page section shows the breadcrumb instead. */}
-          {here && tabs.length > 1 ? (
-            <nav className="top-tabs" aria-label={here.section.label}>
-              {tabs.map((p) => (
-                <Link key={p.href} href={p.href} className={p.href === here.page.href ? "on" : ""} aria-current={p.href === here.page.href ? "page" : undefined}>
-                  {p.label}
-                </Link>
-              ))}
-            </nav>
+          {/* A hidden page (an Organisation page opened from a Settings tile) shows "Settings / Page", Settings linking home. */}
+          {here && !here.page.hidden && tabs.length > 1 ? (
+            <div className="top-gooey">
+              <GooeyNav aria-label={here.section.label} size="sm" items={tabs.map((p) => ({ label: p.label, href: p.href }))}
+                value={Math.max(0, tabs.findIndex((p) => p.href === here.page.href))} />
+            </div>
           ) : (
           <div className="crumb">
             {here ? (
               <>
-                <span>{here.section.label}</span>
+                {here.page.hidden ? <Link href={here.section.pages[0].href}>{here.section.label}</Link> : <span>{here.section.label}</span>}
                 <span aria-hidden>/</span>
                 <b>{here.page.label}</b>
               </>

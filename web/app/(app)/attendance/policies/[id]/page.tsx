@@ -3,9 +3,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { SettingMeta, SettingsForm } from "@/components/SettingsForm";
+import { GraceContext, policyMeta } from "./editors";
 import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, Loading, Modal, PageHead, Pill, ReasonDialog, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
+import { DateInput } from "@/components/DateTime";
 
 type Set = { id: string; name: string; is_default: boolean; state: string; version: number };
 type Version = {
@@ -13,10 +15,6 @@ type Version = {
   author: { id: string; name: string } | null; submitted_at: string | null; decided_at: string | null; decision_reason: string | null;
 };
 type Schema = { properties: Record<string, SettingMeta>; "x-removed"?: { code: string; reason: string }[] };
-// Breaks live on the shift (own break or templates); the engine no longer reads the policy set's break settings (BK-01–09).
-// shortcut: the keys stay in the stored settings and schema (only hidden), remove them with a settings clean-up.
-const hideBreaks = (m?: Record<string, SettingMeta>) =>
-  m && Object.fromEntries(Object.entries(m).map(([k, x]) => [k, x["x-code"]?.startsWith("BK-") ? { ...x, when: () => false } : x]));
 
 export default function PolicySetDetail() {
   const { id } = useParams<{ id: string }>();
@@ -69,7 +67,7 @@ export default function PolicySetDetail() {
             ]}
           />
         </Card>
-        {sel && <VersionEditor key={sel} setId={id} vid={sel} meta={hideBreaks(schema.data?.properties)} manage={manage} approve={can("attendance.policy.approve")} onChanged={versions.reload} />}
+        {sel && <VersionEditor key={sel} setId={id} vid={sel} meta={policyMeta(schema.data?.properties)} manage={manage} approve={can("attendance.policy.approve")} onChanged={versions.reload} />}
       </div>
       {ask === "rename" && <Rename set={set} onClose={() => setAsk(null)} onDone={reload} />}
       {ask === "new" && (
@@ -120,7 +118,7 @@ function NewVersion({ setId, values, onClose, onDone }: { setId: string; values:
     <Modal open title="New draft version" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Create draft</Button></>}>
       <p className="muted">Starts as a copy of the selected version; edit the draft, then submit.</p>
       <div className="grid2">
-        <Field label="Starts from" name="valid_from" error={act.error}><input type="date" value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} /></Field>
+        <Field label="Starts from" name="valid_from" error={act.error}><DateInput value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} /></Field>
         <Field label="Change reason" name="change_reason" error={act.error}><input value={f.change_reason} onChange={(e) => setF({ ...f, change_reason: e.target.value })} /></Field>
       </div>
       <ErrorBox error={act.error} fields={["valid_from", "change_reason"]} />
@@ -174,11 +172,13 @@ function VersionEditor({ setId, vid, meta, manage, approve, onChanged }: { setId
         <div className="stack">
           {draft && manage && (
             <div className="grid2">
-              <Field label="Starts from" name="valid_from" error={act.error}><input type="date" value={head.valid_from} onChange={(e) => setHead({ ...head, valid_from: e.target.value })} /></Field>
+              <Field label="Starts from" name="valid_from" error={act.error}><DateInput value={head.valid_from} onChange={(e) => setHead({ ...head, valid_from: e.target.value })} /></Field>
               <Field label="Change reason" name="change_reason" error={act.error}><input value={head.change_reason} onChange={(e) => setHead({ ...head, change_reason: e.target.value })} /></Field>
             </div>
           )}
-          <SettingsForm values={values} onChange={setValues} meta={meta} error={act.error} readOnly={!(draft && manage)} />
+          <GraceContext.Provider value={values}>
+            <SettingsForm values={values} onChange={setValues} meta={meta} error={act.error} readOnly={!(draft && manage)} />
+          </GraceContext.Provider>
         </div>
       )}
       <ReasonDialog

@@ -57,7 +57,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         });
-        // The attendance jobs too: finalise every hour, and the nightly sweep once a day after 00:30 India time
+        // The attendance jobs too: the nightly sweep once a day after 00:30 India time (checked hourly)
         // (set DEV_NIGHTLY_ON_START=1 to also run it when the server starts).
         let s = state.clone();
         tokio::spawn(async move {

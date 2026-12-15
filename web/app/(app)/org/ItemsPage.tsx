@@ -20,6 +20,8 @@ export function ItemsPage({
   noun,
   rowActions,
   onStateResult,
+  columns = [],
+  hideCode = false,
 }: {
   path: string;
   codeKey?: string;
@@ -30,6 +32,10 @@ export function ItemsPage({
   noun: string;
   rowActions?: (i: Item) => ReactNode;
   onStateResult?: (doc: any) => void;
+  /** Extra read-only columns after the fields (e.g. how many employees use the item). */
+  columns?: { h: string; c: (i: Item) => ReactNode; right?: boolean }[];
+  /** No code on screen: a new item gets one made from its name (the server still needs a unique code). */
+  hideCode?: boolean;
 }) {
   const can = useCan();
   const list = useApi<{ items: Item[] }>(path);
@@ -37,7 +43,15 @@ export function ItemsPage({
   const [form, setForm] = useState<Record<string, string>>({});
   const [toggle, setToggle] = useState<Item | null>(null);
   const act = useAction();
-  const keys = [codeKey, "name", ...extra.map((e) => e.key)];
+  const keys = [...(hideCode ? [] : [codeKey]), "name", ...extra.map((e) => e.key)];
+  // "Human Resources" → HUMAN-RESOURCES; -2, -3… if another item already has it.
+  const makeCode = (name: string) => {
+    const base = name.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "ITEM";
+    const taken = new Set((list.data?.items ?? []).map((i) => String(i[codeKey] ?? "").toLowerCase()));
+    let code = base;
+    for (let n = 2; taken.has(code.toLowerCase()); n++) code = `${base}-${n}`;
+    return code;
+  };
   const labels: Record<string, string> = { [codeKey]: codeLabel, name: "Name", ...Object.fromEntries(extra.map((e) => [e.key, e.label])) };
 
   const open = (i: Item | "new") => {
@@ -48,7 +62,11 @@ export function ItemsPage({
   const save = () =>
     act
       .run(() => {
-        if (edit === "new") return api(path, { body: Object.fromEntries(keys.filter((k) => form[k]).map((k) => [k, form[k]])) });
+        if (edit === "new") {
+          const body: Record<string, string> = Object.fromEntries(keys.filter((k) => form[k]).map((k) => [k, form[k]]));
+          if (hideCode && form.name?.trim()) body[codeKey] = makeCode(form.name.trim());
+          return api(path, { body });
+        }
         const i = edit as Item;
         const changed = Object.fromEntries(keys.filter((k) => (i[k] ?? "") !== form[k]).map((k) => [k, form[k] || null]));
         return api(`${path}/${i.id}`, { method: "PATCH", body: changed, version: i.version });
@@ -85,9 +103,10 @@ export function ItemsPage({
           rows={list.data?.items}
           empty={`No ${noun}s yet.`}
           cols={[
-            { h: codeLabel, c: (i) => <Code>{i[codeKey]}</Code> },
+            ...(hideCode ? [] : [{ h: codeLabel, c: (i: Item) => <Code>{i[codeKey]}</Code> }]),
             { h: "Name", c: (i) => i.name },
             ...extra.map((e) => ({ h: e.label, c: (i: Item) => i[e.key] ?? <span className="muted">—</span> })),
+            ...columns,
             { h: "State", c: (i) => <Pill value={i.state} />, filter: ["active"] },
             {
               h: "",
@@ -110,6 +129,7 @@ export function ItemsPage({
         />
       </Card>
       <Modal
+        center
         open={!!edit}
         title={edit === "new" ? `New ${noun}` : `Edit ${noun}`}
         onClose={() => setEdit(null)}

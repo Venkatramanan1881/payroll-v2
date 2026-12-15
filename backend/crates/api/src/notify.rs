@@ -168,7 +168,8 @@ pub async fn reminders(s: &AppState, org: Uuid) -> ApiResult<Value> {
                   + CASE WHEN (d.detail->'shift'->>'end')::time <= (d.detail->'shift'->>'start')::time THEN interval '1 day' ELSE interval '0' END AS shift_end,
                 ((d.work_date + 1 + make_time($2, 0, 0)) AT TIME ZONE (d.detail->>'local_zone')) AS morning
          FROM app.day_results d JOIN app.users u ON u.employee_id = d.employee_id AND u.state = 'active'
-         WHERE d.is_current AND d.finalised_at IS NULL AND 'missed_punch' = ANY (d.flags)
+         WHERE d.is_current AND 'missed_punch' = ANY (d.flags)
+           AND NOT EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)
            AND d.work_date >= $1 AND d.detail->'shift'->>'end' IS NOT NULL",
     )
     .bind(today() - Duration::days(2))
@@ -188,6 +189,97 @@ pub async fn reminders(s: &AppState, org: Uuid) -> ApiResult<Value> {
             if now >= at {
                 let key = json!({ "work_date": date, "kind": kind });
                 sent += notify(&mut tx, org, user, "MissedPunch", "employee", &key, &key).await? as i32;
+            }
+        }
+    }
+    // EA-02: checked in earlier than allowed; the reporting manager and HR managers are told once per day.
+    let early = sqlx::query(
+        "SELECT d.employee_id, d.work_date, e.full_name, e.employee_code,
+                (SELECT u.id FROM app.employee_job_versions jv JOIN app.users u ON u.employee_id = jv.reporting_manager_id AND u.state = 'active'
+                  WHERE jv.employee_id = d.employee_id AND jv.state = 'active' AND jv.valid @> d.work_date) AS manager
+         FROM app.day_results d JOIN app.employees e ON e.id = d.employee_id
+         WHERE d.is_current AND 'early_arrival_over' = ANY (d.flags) AND d.work_date >= $1",
+    )
+    .bind(today() - Duration::days(2))
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut hr: Vec<Uuid> = if early.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(
+            "SELECT DISTINCT u.id FROM app.user_roles ur JOIN app.roles r ON r.id = ur.role_id JOIN app.users u ON u.id = ur.user_id
+             WHERE r.builtin_key = 'hr_manager' AND u.state = 'active'",
+        )
+        .fetch_all(&mut *tx)
+        .await?
+    };
+    let mut early_sent = 0;
+    for r in early {
+        let (emp, date): (Uuid, NaiveDate) = (r.get("employee_id"), r.get("work_date"));
+        let key = json!({ "employee_id": emp, "work_date": date });
+        let payload = json!({ "employee_id": emp, "work_date": date, "employee_code": r.get::<String, _>("employee_code"), "full_name": r.get::<String, _>("full_name") });
+        if let Some(m) = r.get::<Option<Uuid>, _>("manager") {
+            early_sent += notify(&mut tx, org, m, "EarlyArrival", "manager", &key, &payload).await? as i32;
+        }
+        for u in &hr {
+            early_sent += notify(&mut tx, org, *u, "EarlyArrival", "hr_manager", &key, &payload).await? as i32;
+        }
+    }
+    // LA-19 / EC-17 escalation: the Nth late (or early) mark in the counter period tells the reporting manager,
+    // the Mth tells HR managers; each once per employee, period and level.
+    let marked = sqlx::query(
+        "SELECT DISTINCT d.employee_id, e.full_name, e.employee_code,
+                (SELECT u.id FROM app.employee_job_versions jv JOIN app.users u ON u.employee_id = jv.reporting_manager_id AND u.state = 'active'
+                  WHERE jv.employee_id = d.employee_id AND jv.state = 'active' AND jv.valid @> d.work_date) AS manager
+         FROM app.day_results d JOIN app.employees e ON e.id = d.employee_id
+         WHERE d.is_current AND (d.late_mark OR d.early_mark) AND d.work_date >= $1",
+    )
+    .bind(today() - Duration::days(2))
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut escalations = 0;
+    if !marked.is_empty() && hr.is_empty() {
+        hr = sqlx::query_scalar(
+            "SELECT DISTINCT u.id FROM app.user_roles ur JOIN app.roles r ON r.id = ur.role_id JOIN app.users u ON u.id = ur.user_id
+             WHERE r.builtin_key = 'hr_manager' AND u.state = 'active'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+    }
+    for r in marked {
+        let emp: Uuid = r.get("employee_id");
+        let st = crate::policies::settings_for(&mut tx, emp, today()).await?;
+        let kinds = [
+            ("late", st.late_escalation, st.late_counter_reset, st.late_escalate_manager_after, st.late_escalate_hr_after, "LateMarksEscalation"),
+            ("early", st.early_escalation, st.early_counter_reset, st.early_escalate_manager_after, st.early_escalate_hr_after, "EarlyMarksEscalation"),
+        ];
+        for (kind, on, reset, mgr_after, hr_after, event) in kinds {
+            if !on {
+                continue;
+            }
+            let from = payroll_core::day::period_start(today(), reset);
+            let n: i64 = sqlx::query_scalar(&format!(
+                "SELECT count(*) FROM app.day_results WHERE employee_id = $1 AND is_current AND {kind}_mark AND work_date >= $2"
+            ))
+            .bind(emp)
+            .bind(from)
+            .fetch_one(&mut *tx)
+            .await?;
+            let payload = |level: &str| {
+                json!({ "employee_id": emp, "employee_code": r.get::<String, _>("employee_code"), "full_name": r.get::<String, _>("full_name"),
+                        "period_from": from, "marks": n, "level": level })
+            };
+            if mgr_after > 0 && n >= mgr_after as i64 {
+                if let Some(m) = r.get::<Option<Uuid>, _>("manager") {
+                    let key = json!({ "employee_id": emp, "period_from": from, "level": "manager" });
+                    escalations += notify(&mut tx, org, m, event, "manager", &key, &payload("manager")).await? as i32;
+                }
+            }
+            if hr_after > 0 && n >= hr_after as i64 {
+                let key = json!({ "employee_id": emp, "period_from": from, "level": "hr" });
+                for u in &hr {
+                    escalations += notify(&mut tx, org, *u, event, "hr_manager", &key, &payload("hr")).await? as i32;
+                }
             }
         }
     }
@@ -218,5 +310,5 @@ pub async fn reminders(s: &AppState, org: Uuid) -> ApiResult<Value> {
         }
     }
     tx.commit().await?;
-    Ok(json!({ "missed_punch_reminders": sent, "manager_digests": digests }))
+    Ok(json!({ "missed_punch_reminders": sent, "manager_digests": digests, "early_arrival_alerts": early_sent, "escalations": escalations }))
 }

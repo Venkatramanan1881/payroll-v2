@@ -1,10 +1,14 @@
 "use client";
 import { useState } from "react";
 import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, mins, Modal, Pill, ReasonDialog, Select, Table } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
-import { DAY_STATUSES, Json } from "../_shared";
+import { DAY_STATUSES, Json, toTime } from "../_shared";
+import { AttendanceLog } from "./AttendanceLog";
+import { TimeInput } from "@/components/DateTime";
 
+/** A timestamp as local HH:MM for a time input. */
+const clock = (t?: string | null) => (t ? new Date(t).toTimeString().slice(0, 5) : "");
 const opts = (xs: string[]) => xs.map((x) => ({ value: x, label: x.replace(/_/g, " ") }));
 
 export type Day = {
@@ -13,6 +17,8 @@ export type Day = {
   shift: { code?: string; start?: string; end?: string } | null;
   first_in: string | null; last_out: string | null; net_minutes: number | null; late_minutes: number; early_minutes: number;
   late_mark: boolean; early_mark: boolean; deduction_days: number; flags: string[]; branch: { short_code: string };
+  /** The daily review's outcome for this day, if reviewed. */
+  review?: { id: string; outcome: string; note: string | null; reviewed_at: string } | null;
 };
 
 /** One employee-day: the calculation, its explanation and HR corrections. Shared by Daily attendance and Exceptions. */
@@ -20,8 +26,9 @@ export function DayDetail({ employee, date, onClose, onChanged }: { employee: Da
   const day = useApi<any>(`/attendance/employees/${employee.id}/days/${date}`);
   const act = useAction();
   const [ask, setAsk] = useState<null | "recalc" | { void: string }>(null);
-  const [ov, setOv] = useState<{ status: string; net_minutes: string; deduction_days: string; reason: string } | null>(null);
+  const [ov, setOv] = useState<{ status: string; check_in: string; check_out: string; deduction_days: string; reason: string } | null>(null);
   const [note, setNote] = useState("");
+  const [log, setLog] = useState(false);
   const d = day.data;
   const after = (msg: string) => (r: unknown) => {
     if (r === undefined) return;
@@ -33,13 +40,26 @@ export function DayDetail({ employee, date, onClose, onChanged }: { employee: Da
   };
   const recalc = (reason: string) => act.run(() => api(`/attendance/employees/${employee.id}/days/recalculate`, { body: { from: date, to: date, reason } })).then(after("Recalculation queued; reload in a few seconds."));
   const voidOv = (id: string, reason: string) => act.run(() => api(`/attendance/day-overrides/${id}/void`, { body: { reason } })).then(after("Correction voided; recalculation queued."));
+  // Check-in / check-out changed: they replace the day's punches (a manual override, listed under Manual entries and
+  // overrides). Status and deduction days: an HR correction of the result. Either or both, one reason.
   const saveOv = () => {
-    if (!ov) return;
+    if (!ov || !d) return;
+    const times = ov.check_in !== clock(d.first_in) || ov.check_out !== clock(d.last_out);
     const fields: Record<string, unknown> = {};
     if (ov.status) fields.status = ov.status;
-    if (ov.net_minutes !== "") fields.net_minutes = Number(ov.net_minutes);
     if (ov.deduction_days !== "") fields.deduction_days = Number(ov.deduction_days);
-    act.run(() => api(`/attendance/employees/${employee.id}/days/${date}/overrides`, { body: { fields, reason: ov.reason } })).then(after("Correction saved; recalculation queued."));
+    act.run(async () => {
+      if (times) {
+        if (!ov.check_in && !ov.check_out) throw new ApiError(422, "not_saved", "Not saved", "Give a check-in or a check-out time.");
+        const r = await api<{ failed: { code: string }[] }>("/attendance/manual-attendance", {
+          body: { branch_id: d.branch?.id, work_date: date, reason: ov.reason, mode: "override", entries: [{ employee_id: employee.id, in_time: toTime(ov.check_in), out_time: toTime(ov.check_out) }] },
+        });
+        if (r.failed?.length) throw new ApiError(422, "not_saved", "Not saved", `Times not saved (${r.failed[0].code.replace(/_/g, " ")}).`);
+      }
+      if (Object.keys(fields).length) await api(`/attendance/employees/${employee.id}/days/${date}/overrides`, { body: { fields, reason: ov.reason } });
+      if (!times && !Object.keys(fields).length) throw new ApiError(422, "not_saved", "Not saved", "Nothing changed.");
+      return true;
+    }).then(after("Correction saved; recalculation queued."));
   };
   const overrides: { id: string; status?: string; net_minutes?: number; fields?: object }[] = d?.explanation?.overrides ?? [];
 
@@ -51,11 +71,12 @@ export function DayDetail({ employee, date, onClose, onChanged }: { employee: Da
         <div className="stack">
           <div className="row">
             <Pill value={d.status} /> <Pill value={d.state} />
+            {d.review && <Pill value={d.review.outcome} />}
             {d.pending_recalculation && <Pill value="pending" />}
             <span className="muted small">v{d.version} · {d.reason} · {fmtTime(d.calculated_at)}</span>
           </div>
           <dl className="kv">
-            <dt>Shift</dt><dd>{d.shift ? `${d.shift.code ?? ""} ${d.shift.start_time ?? ""}–${d.shift.end_time ?? ""}` : "—"}</dd>
+            <dt>Shift</dt><dd>{d.shift ? `${d.shift.code ?? ""} ${d.shift.start ?? d.shift.start_time ?? ""}–${d.shift.end ?? d.shift.end_time ?? ""}` : "—"}</dd>
             <dt>First in / last out</dt><dd>{fmtTime(d.first_in)} / {fmtTime(d.last_out)}</dd>
             <dt>Gross / break / net</dt><dd>{mins(d.gross_minutes)} / {mins(d.break_minutes)} / {mins(d.net_minutes)} (rounded {mins(d.net_minutes_rounded)})</dd>
             <dt>Late / early</dt><dd>{d.late_minutes}m {d.late_mark ? "(mark)" : ""} / {d.early_minutes}m {d.early_mark ? "(mark)" : ""}</dd>
@@ -65,13 +86,15 @@ export function DayDetail({ employee, date, onClose, onChanged }: { employee: Da
           </dl>
           <div className="row">
             {d.can?.correct && <Button icon="refresh" onClick={() => setAsk("recalc")}>Recalculate</Button>}
-            {d.can?.correct && <Button icon="edit" onClick={() => setOv({ status: "", net_minutes: "", deduction_days: "", reason: "" })}>Correct day</Button>}
+            {d.can?.correct && <Button icon="schedule" onClick={() => setLog(true)}>Correct punches</Button>}
+            {d.can?.correct && <Button icon="edit" onClick={() => setOv({ status: "", check_in: clock(d.first_in), check_out: clock(d.last_out), deduction_days: "", reason: "" })}>Correct day</Button>}
           </div>
           {ov && (
             <Card title="HR correction" actions={<><Button onClick={() => setOv(null)}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={saveOv}>Save</Button></>}>
               <div className="grid2">
                 <Field label="Status" name="fields.status" error={act.error}><Select value={ov.status} onChange={(v) => setOv({ ...ov, status: v })} options={opts(DAY_STATUSES)} placeholder="Unchanged" /></Field>
-                <Field label="Net minutes (0–1440)" name="fields.net_minutes" error={act.error}><input type="number" value={ov.net_minutes} onChange={(e) => setOv({ ...ov, net_minutes: e.target.value })} /></Field>
+                <Field label="Check-in"><TimeInput value={ov.check_in} onChange={(e) => setOv({ ...ov, check_in: e.target.value })} /></Field>
+                <Field label="Check-out (earlier than check-in = next day)"><TimeInput value={ov.check_out} onChange={(e) => setOv({ ...ov, check_out: e.target.value })} /></Field>
                 <Field label="Deduction days" name="fields.deduction_days" error={act.error}><Select value={ov.deduction_days} onChange={(v) => setOv({ ...ov, deduction_days: v })} options={["0", "0.5", "1"].map((x) => ({ value: x, label: x }))} placeholder="Unchanged" /></Field>
                 <Field label="Reason" name="reason" error={act.error} wide><textarea rows={2} value={ov.reason} onChange={(e) => setOv({ ...ov, reason: e.target.value })} /></Field>
               </div>
@@ -111,6 +134,7 @@ export function DayDetail({ employee, date, onClose, onChanged }: { employee: Da
         onClose={() => setAsk(null)}
         onConfirm={(r) => (ask === "recalc" ? recalc(r) : ask && voidOv(ask.void, r))}
       />
+      {log && <AttendanceLog employee={employee} date={date} onClose={() => setLog(false)} onChanged={() => { day.reload(); onChanged(); }} />}
     </Modal>
   );
 }

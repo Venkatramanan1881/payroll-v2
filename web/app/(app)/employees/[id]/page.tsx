@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { Button, Code, ErrorBox, fmtDate, Icon, Loading, PageHead, Pill } from "@/components/ui";
+import { Button, Code, ErrorBox, fmtDate, Icon, Loading, Pill, Tabs } from "@/components/ui";
 import { useApi, useCan } from "@/lib/hooks";
 import { AttendanceTab, CustomFieldsTab, HistoryTab, JobTab, OverviewTab, PortalTab, ProbationTab, RejoinTab, StatusTab } from "./tabs";
 
@@ -40,13 +40,12 @@ export default function EmployeePage() {
   ];
   return (
     <>
-      <PageHead title="Employee profile">
-        <Link className="btn" href="/employees">
-          <Icon name="arrow_back" /> Back to list
-        </Link>
-      </PageHead>
+      <h1 className="sr-only">Employee profile</h1>
       <section className="card profile-hero">
         <div className="profile-top">
+          <Link className="icon-btn boxed profile-back" href="/employees" aria-label="Back to employee master" title="Back to employee master">
+            <Icon name="arrow_back" />
+          </Link>
           <span className="avatar-lg">{initials(e.personal.full_name)}</span>
           <div className="profile-id">
             <div className="row">
@@ -61,9 +60,6 @@ export default function EmployeePage() {
             {can("employee.status.raise") && !exited && (
               <Button icon="swap_horiz" onClick={() => setTab("status")}>Status change</Button>
             )}
-            {tabs.some((t) => t.value === "job") && (
-              <Button kind="main" icon="work_history" onClick={() => setTab("job")}>Job change</Button>
-            )}
           </div>
         </div>
         <dl className="profile-facts">
@@ -75,12 +71,8 @@ export default function EmployeePage() {
           ))}
         </dl>
       </section>
-      <div className="tabs section-tabs profile-tabs" role="tablist">
-        {tabs.map((t) => (
-          <button key={t.value} role="tab" aria-selected={t.value === tab} className={t.value === tab ? "on" : ""} onClick={() => setTab(t.value)}>
-            {t.label}
-          </button>
-        ))}
+      <div className="profile-tabs">
+        <Tabs value={tab} onChange={setTab} tabs={tabs} />
       </div>
       {tab === "overview" && <OverviewTab {...props} />}
       {tab === "job" && <JobTab {...props} />}

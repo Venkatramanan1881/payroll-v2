@@ -1,4 +1,4 @@
-//! Biometric device "Total Punches Report" exports, read straight into the punch import.
+//! Biometric device "Total Punches Report" exports (Oneway's report, as Aruvi gets it), read straight into the punch import.
 //!
 //! The device's own report is uploaded as it is; nothing is cleaned by hand or saved as a second copy. It is turned
 //! into the punch-import rows (external_id, punch_time, employee_code) in memory, then imported like any other file.
@@ -57,6 +57,9 @@ pub(crate) struct Converted {
     pub employees: usize,
     /// Outlets that matched no branch (their punches go to the master branch).
     pub unmatched: Vec<String>,
+    /// First and last date with a punch.
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 fn squash(s: &str) -> String {
@@ -118,7 +121,9 @@ pub(crate) fn to_punch_csv(rows: &[Vec<String>], offset: &str, branches: &[(Stri
         return Err(bad("The report has no punches".into()));
     }
     let csv = w.into_inner().map_err(|_| AppError::internal())?;
-    Ok(Converted { csv, punches, employees: employees.len(), unmatched: unmatched.into_iter().collect() })
+    let dates: BTreeSet<&String> = days.iter().filter(|(_, t)| !t.is_empty()).map(|((d, _), _)| d).collect();
+    let (from, to) = (dates.first().map(|d| d.to_string()), dates.last().map(|d| d.to_string()));
+    Ok(Converted { csv, punches, employees: employees.len(), unmatched: unmatched.into_iter().collect(), from, to })
 }
 
 #[cfg(test)]

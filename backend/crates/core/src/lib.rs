@@ -3,6 +3,7 @@
 
 pub mod day;
 pub mod employee_code;
+pub mod leave;
 pub mod pin;
 pub mod policy;
 pub mod punches;

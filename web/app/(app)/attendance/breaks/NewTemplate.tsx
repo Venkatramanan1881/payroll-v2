@@ -1,20 +1,28 @@
 "use client";
 import { useState } from "react";
-import { Button, ErrorBox, Field, Modal } from "@/components/ui";
+import { Button, ErrorBox, Field, Modal, MultiSelect } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
+import { useBranches, useBreakScope } from "@/lib/lookups";
+import { TimeInput } from "@/components/DateTime";
 
-type Tpl = { id: string; version: number; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null };
+type Tpl = { id: string; version: number; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null; branch_ids?: string[] };
 
-/** Create a break template (BK-09), or edit `tpl` while no shift uses it; `onDone` gets the saved template. Also opened from the shift form. */
-export function NewTemplate({ tpl, onClose, onDone }: { tpl?: Tpl; onClose: () => void; onDone: (t: { id: string }) => void }) {
+/**
+ * Create a break template (BK-09), or edit `tpl` while no shift uses it; `onDone` gets the saved template. Also opened from
+ * the shift form, which passes the shift's branches. Branches are asked for only when breaks are set per branch.
+ */
+export function NewTemplate({ tpl, branchIds, onClose, onDone }: { tpl?: Tpl; branchIds?: string[]; onClose: () => void; onDone: (t: { id: string }) => void }) {
   const act = useAction();
+  const { scope } = useBreakScope();
+  const branches = useBranches();
   const [f, setF] = useState(tpl
-    ? { code: tpl.code, name: tpl.name, minutes: tpl.minutes, paid: tpl.paid, window_start: tpl.window_start?.slice(0, 5) ?? "", window_end: tpl.window_end?.slice(0, 5) ?? "" }
-    : { code: "", name: "", minutes: 30, paid: false, window_start: "", window_end: "" });
+    ? { code: tpl.code, name: tpl.name, minutes: tpl.minutes, paid: tpl.paid, window_start: tpl.window_start?.slice(0, 5) ?? "", window_end: tpl.window_end?.slice(0, 5) ?? "", branch_ids: tpl.branch_ids ?? [] }
+    : { code: "", name: "", minutes: 30, paid: false, window_start: "", window_end: "", branch_ids: branchIds ?? [] });
   const save = () =>
     act.run(() => {
-      const body = { ...f, window_start: f.window_start || null, window_end: f.window_end || null };
+      // Set for the whole organisation, a template belongs to every branch.
+      const body = { ...f, window_start: f.window_start || null, window_end: f.window_end || null, branch_ids: scope === "branch" ? f.branch_ids : [] };
       return tpl ? api<{ id: string }>(`/attendance/break-templates/${tpl.id}`, { method: "PATCH", body, version: tpl.version }) : api<{ id: string }>("/attendance/break-templates", { body });
     }).then((r) => {
       if (r) {
@@ -34,14 +42,19 @@ export function NewTemplate({ tpl, onClose, onDone }: { tpl?: Tpl; onClose: () =
           <span className="check"><input type="checkbox" checked={f.paid} onChange={(e) => setF({ ...f, paid: e.target.checked })} /> Not deducted from hours</span>
         </Field>
         <Field label="Window from" name="window_start" error={act.error} hint="Leave both blank to allow it any time.">
-          <input type="time" value={f.window_start} onChange={(e) => setF({ ...f, window_start: e.target.value })} />
+          <TimeInput value={f.window_start} onChange={(e) => setF({ ...f, window_start: e.target.value })} />
         </Field>
         <Field label="Window to" name="window_end" error={act.error}>
-          <input type="time" value={f.window_end} onChange={(e) => setF({ ...f, window_end: e.target.value })} />
+          <TimeInput value={f.window_end} onChange={(e) => setF({ ...f, window_end: e.target.value })} />
         </Field>
+        {scope === "branch" && (
+          <Field label="Branches" name="branch_ids" error={act.error} hint="Leave empty to offer it at every branch.">
+            <MultiSelect value={f.branch_ids} onChange={(v) => setF({ ...f, branch_ids: v })} options={branches.options} placeholder="All branches" search />
+          </Field>
+        )}
       </div>
       <p className="muted small">Once a shift uses this template, only its name can change, so past days stay as calculated.</p>
-      <ErrorBox error={act.error} fields={["code", "name", "minutes", "paid", "window_start", "window_end"]} />
+      <ErrorBox error={act.error} fields={["code", "name", "minutes", "paid", "window_start", "window_end", "branch_ids"]} />
     </Modal>
   );
 }

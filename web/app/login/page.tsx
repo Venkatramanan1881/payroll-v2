@@ -6,10 +6,11 @@ import { Button, ErrorBox, Field, Icon, Tabs } from "@/components/ui";
 import { api, tokens } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 
-type Who = "admin" | "employee";
+type Who = "admin" | "employee" | "vendor";
 const SUB: Record<Who, string> = {
   admin: "Sign in to manage employees, attendance and settings.",
   employee: "Sign in with your organisation code, employee code and PIN.",
+  vendor: "Sign in to the vendor console.",
 };
 const POINTS = [
   { i: "group", t: "Employee master", d: "One record per person: job history, status changes and portal access." },
@@ -17,8 +18,7 @@ const POINTS = [
   { i: "admin_panel_settings", t: "Roles and settings", d: "Control who sees what, and how your organisation's rules apply." },
 ];
 
-// Sign-in for admins (A5, A6) and employees (A1–A3).
-// shortcut: the vendor tab is removed; the vendor console (/vendor) has no sign-in screen until one is added back.
+// Sign-in for all three kinds of account: admin (A5, A6), employee (A1–A3) and vendor (§9).
 export default function Login() {
   const [who, setWho] = useState<Who>("admin");
   return (
@@ -56,9 +56,10 @@ export default function Login() {
             tabs={[
               { value: "admin", label: "Admin" },
               { value: "employee", label: "Employee" },
+              { value: "vendor", label: "Vendor" },
             ]}
           />
-          {who === "employee" ? <EmployeeSignIn key="e" /> : <StaffSignIn key="a" />}
+          {who === "employee" ? <EmployeeSignIn key="e" /> : <StaffSignIn key={who} who={who} />}
           <p className="auth-help">Trouble signing in? Ask your HR or system administrator.</p>
         </div>
       </section>
@@ -83,17 +84,18 @@ function IconInput({ icon, secret, ...p }: { icon: string; secret?: boolean } & 
 }
 
 /** Email + password; then the authenticator code, unless the server signs in straight away (MFA_DISABLED). */
-function StaffSignIn() {
+function StaffSignIn({ who }: { who: "admin" | "vendor" }) {
   const router = useRouter();
   const act = useAction();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfa, setMfa] = useState<{ mfa_token: string; mfa_setup_required?: boolean } | null>(null);
   const [code, setCode] = useState("");
-  const base = "/auth/admin";
+  const base = who === "admin" ? "/auth/admin" : "/vendor/auth";
+  // Vendor tokens carry no refresh token (vendor.rs): the vendor signs in again when the hour is up.
   const done = (t: { access_token: string; refresh_token: string }) => {
     tokens.set(t);
-    router.replace("/attendance/reports?report=absentees");
+    router.replace(who === "admin" ? "/attendance/reports?report=r1" : "/vendor");
   };
 
   const step1 = (e: React.FormEvent) => {

@@ -8,6 +8,8 @@ pub mod breaks;
 pub mod ctx;
 pub mod days;
 pub mod device_report;
+pub mod punch_formats;
+pub mod import_conflicts;
 pub mod employee_details;
 pub mod employees;
 pub mod error;
@@ -17,6 +19,7 @@ pub mod holidays;
 pub mod imports;
 pub mod job_changes;
 pub mod jobs;
+pub mod leave;
 pub mod mail;
 pub mod notify;
 pub mod org;
@@ -27,9 +30,12 @@ pub mod punches;
 pub mod rate;
 pub mod regularise;
 pub mod reports;
+pub mod review;
+pub mod changes;
 pub mod roster;
 pub mod shift_requests;
 pub mod shifts;
+pub mod shop;
 pub mod status;
 pub mod vendor;
 
@@ -125,8 +131,8 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/jobs/cleanup", post(jobs::cleanup))
         .route("/internal/jobs/export", post(jobs::export))
         .route("/internal/jobs/recalculate", post(jobs::recalculate))
-        .route("/internal/jobs/finalise", post(jobs::finalise))
         .route("/internal/jobs/attendance-sweep", post(jobs::attendance_sweep))
+        .route("/internal/jobs/leave-credits", post(jobs::leave_credits))
         .route("/internal/jobs/punch-import", post(jobs::attendance_import))
         .route("/internal/jobs/attendance-reminders", post(jobs::attendance_reminders))
         .route("/internal/jobs/attendance-cleanup", post(jobs::attendance_cleanup))
@@ -149,6 +155,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/vendor/organisations/{id}", patch(vendor::patch))
         .route("/v1/vendor/organisations/{id}/suspend", post(vendor::suspend))
         .route("/v1/vendor/organisations/{id}/reactivate", post(vendor::reactivate))
+        .route("/v1/vendor/organisations/{id}/sign-in", post(vendor::sign_in_to_org))
         .route("/v1/access/permissions", get(access::permissions))
         .route("/v1/access/roles", get(access::roles).post(access::role_create))
         .route("/v1/access/roles/{id}", get(access::role))
@@ -168,6 +175,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attendance/roster/entries", delete(roster::clear))
         .route("/v1/attendance/roster/copy", post(roster::copy))
         .route("/v1/attendance/roster/rotation", post(roster::rotate))
+        .route("/v1/attendance/holidays", get(holidays::year_list).post(holidays::year_add))
         .route("/v1/attendance/holiday-calendars", get(holidays::list).post(holidays::create))
         .route("/v1/attendance/holiday-calendars/{id}", get(holidays::get))
         .route("/v1/attendance/holiday-calendars/{id}/holidays", post(holidays::holiday_add))
@@ -218,9 +226,15 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attendance/manual-attendance", post(punches::manual))
         .route("/v1/attendance/manual-attendance/sheet", get(punches::sheet))
         .route("/v1/attendance/manual-punches/{id}/void", post(punches::void))
+        .route("/v1/attendance/manual-changes", get(changes::list))
+        .route("/v1/attendance/permissions", get(changes::permissions))
         .route("/v1/attendance/days", get(days::list))
+        .route("/v1/attendance/shop", get(shop::list))
+        .route("/v1/attendance/shop/{id}/close", post(shop::close))
+        .route("/v1/attendance/shop/{id}/open", post(shop::open))
         .route("/v1/attendance/employees/{id}/days/recalculate", post(days::recalculate))
         .route("/v1/attendance/employees/{id}/days/{date}", get(days::get))
+        .route("/v1/attendance/review", get(review::list).post(review::submit))
         .route("/v1/attendance/me/days", get(days::my_list))
         .route("/v1/attendance/me/days/{date}", get(days::my_get))
         .route("/v1/attendance/me/roster", get(days::my_roster))
@@ -311,6 +325,23 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/status-requests/{id}/reject", post(status::reject))
         .route("/v1/status-requests/{id}/withdraw", post(status::withdraw))
         .route("/v1/status-requests/{id}/cancel", post(status::cancel))
+        .route("/v1/leave/types", get(leave::types).post(leave::type_create))
+        .route("/v1/leave/types/{id}", patch(leave::type_patch))
+        .route("/v1/leave/types/{id}/deactivate", post(leave::type_deactivate))
+        .route("/v1/leave/types/{id}/activate", post(leave::type_activate))
+        .route("/v1/leave/requests", get(leave::list).post(leave::create))
+        .route("/v1/leave/requests/preview", post(leave::preview))
+        .route("/v1/leave/requests/{id}", get(leave::get))
+        .route("/v1/leave/requests/{id}/approve", post(leave::approve))
+        .route("/v1/leave/requests/{id}/reject", post(leave::reject))
+        .route("/v1/leave/requests/{id}/withdraw", post(leave::withdraw))
+        .route("/v1/leave/requests/{id}/cancel", post(leave::cancel))
+        .route("/v1/leave/balances", get(leave::balances))
+        .route("/v1/leave/me/balances", get(leave::my_balances))
+        .route("/v1/leave/ledger", get(leave::ledger_list))
+        .route("/v1/leave/adjustments", post(leave::adjust))
+        .route("/v1/leave/employees/{id}/joiner-credit", get(leave::joiner_get).put(leave::joiner_put))
+        .route("/v1/leave/credits/run", post(leave::credits_run))
         .layer(middleware::from_fn(correlation))
         .with_state(state)
 }

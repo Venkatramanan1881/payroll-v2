@@ -1,11 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Card, Code, ErrorBox, Field, fmtDate, Icon, Modal, MultiSelect, PageHead, Pill, ReasonDialog, Select, Table } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
-import { useBranches } from "@/lib/lookups";
+import { BreakScope, useBranches, useShiftSettings } from "@/lib/lookups";
 import { hhmm, toTime } from "../_shared";
 import { NewTemplate } from "../breaks/NewTemplate";
+import { DateInput, TimeInput } from "@/components/DateTime";
 
 type Times = Record<string, any>;
 type Shift = { id: string; code: string; name: string; branch_ids: string[]; state: string; version: number; current: (Times & { valid_from: string }) | null };
@@ -39,7 +40,7 @@ const breakBody = (x: OwnBreak) => ({
 const sessionsBody = (xs: Ses[]) => xs.map((x) => ({ start: toTime(x.start), end: toTime(x.end), ...breakBody(x) }));
 const ownBreakText = (b: OwnBreak) =>
   b.break_kind === "fixed" ? `Fixed ${hhmm(b.break_start)}–${hhmm(b.break_end)}` : b.break_kind === "flexible" ? `Flexible ${b.break_minutes} min` : "No break";
-type Brk = { id: string; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null };
+type Brk = { id: string; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null; branch_ids?: string[] };
 const brkText = (b: Brk) => `${b.minutes} min, ${b.paid ? "paid" : "unpaid"}${b.window_start ? `, ${hhmm(b.window_start)}–${hhmm(b.window_end)}` : ""}`;
 const breakCell = (v: Times | null | undefined) =>
   v?.break_kind ? `Gap ${hhmm(v.break_start)}–${hhmm(v.break_end)}` : v?.day_break ? ownBreakText(v.day_break) : v?.breaks?.length ? v.breaks.map((b: Brk) => b.code).join(", ") : "No break";
@@ -86,6 +87,10 @@ const fromVersion = (v: Times | null) => {
 };
 
 /** Pick-one buttons. */
+/** Options turned on in Settings, plus `value` (an older shift may use a type since turned off). */
+const allowed = (options: [string, string][], on: string[], value: string, always: string[] = []) =>
+  options.filter(([v]) => v === value || on.includes(v) || always.includes(v));
+
 function Chips({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
   return (
     <div className="chips">
@@ -101,6 +106,7 @@ const halfName = (i: number) => `Session ${i + 1}`;
 /** One half-day session: its hours and its own break. */
 function SessionEditor({ x, i, set }: { x: Ses; i: number; set: (x: Ses) => void }) {
   const f = (k: keyof Ses) => (v: any) => set({ ...x, [k]: v });
+  const { breakTypes } = useShiftSettings();
   const work = span(x.start, x.end) - sesMinutes(x);
   return (
     <div className="card" style={{ padding: 14 }}>
@@ -109,11 +115,12 @@ function SessionEditor({ x, i, set }: { x: Ses; i: number; set: (x: Ses) => void
         <span className="muted small">{work > 0 ? hrs(work) : "—"} to work</span>
       </div>
       <div className="grid2">
-        <Field label="From"><input type="time" value={x.start} onChange={(e) => f("start")(e.target.value)} /></Field>
-        <Field label="To"><input type="time" value={x.end} onChange={(e) => f("end")(e.target.value)} /></Field>
+        <Field label="From"><TimeInput value={x.start} onChange={(e) => f("start")(e.target.value)} /></Field>
+        <Field label="To"><TimeInput value={x.end} onChange={(e) => f("end")(e.target.value)} /></Field>
       </div>
       <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
-        <Chips value={x.break_kind} onChange={(v) => f("break_kind")(v)} options={[["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"]]} />
+        <Chips value={x.break_kind} onChange={(v) => f("break_kind")(v)}
+          options={allowed([["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"]], breakTypes, x.break_kind, ["none"])} />
         <BreakTimes x={x} set={(b) => set({ ...x, ...b })} />
       </div>
     </div>
@@ -128,8 +135,8 @@ function BreakTimes({ x, set }: { x: OwnBreak; set: (x: OwnBreak) => void }) {
   if (x.break_kind === "fixed")
     return (
       <>
-        <Field label="Break from"><input type="time" value={x.break_start} onChange={(e) => f("break_start")(e.target.value)} /></Field>
-        <Field label="Break to"><input type="time" value={x.break_end} onChange={(e) => f("break_end")(e.target.value)} /></Field>
+        <Field label="Break from"><TimeInput value={x.break_start} onChange={(e) => f("break_start")(e.target.value)} /></Field>
+        <Field label="Break to"><TimeInput value={x.break_end} onChange={(e) => f("break_end")(e.target.value)} /></Field>
       </>
     );
   return null;
@@ -138,14 +145,25 @@ function BreakTimes({ x, set }: { x: OwnBreak; set: (x: OwnBreak) => void }) {
 // A fixed or split shift that ends at or before it starts runs past midnight.
 const withNight = (t: Times): Times => ({ ...t, is_night: t.kind !== "flexible" && t.kind !== "flexible_core" && !!t.start_time && !!t.end_time && t.end_time <= t.start_time });
 
-function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error: any }) {
+/**
+ * Whether a template fits a shift's branches. Set for the organisation, every template fits. Set per branch, a template
+ * fits when it is for every branch, or covers each of the shift's branches (a shift for every branch takes only
+ * every-branch templates).
+ */
+const fits = (b: Brk, shiftBranches: string[], scope: BreakScope) =>
+  scope === "organisation" || !b.branch_ids?.length || (shiftBranches.length > 0 && shiftBranches.every((x) => b.branch_ids!.includes(x)));
+
+function TimesForm({ t, set, error, branchIds = [] }: { t: Times; set: (t: Times) => void; error: any; branchIds?: string[] }) {
   const f = (k: string) => (v: any) => set(withNight({ ...t, [k]: v }));
   const brks = useApi<{ items: Brk[] }>("/attendance/break-templates", { state: "active" });
+  const { scope, shiftTypes, breakTypes } = useShiftSettings();
   const ids: string[] = t.break_ids ?? [];
+  // Templates already on the shift stay listed, so none drops off unseen.
+  const offered = (brks.data?.items ?? []).filter((b) => ids.includes(b.id) || fits(b, branchIds, scope));
   const [newTpl, setNewTpl] = useState(false);
   const time = (k: string, label: string) => (
     <Field label={label} name={k} error={error}>
-      <input type="time" value={t[k] ?? ""} onChange={(e) => f(k)(e.target.value)} />
+      <TimeInput value={t[k] ?? ""} onChange={(e) => f(k)(e.target.value)} />
     </Field>
   );
   // Stored in minutes, entered in hours.
@@ -173,7 +191,7 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
         <Field label="" name="kind" error={error}>
           <Chips value={t.kind}
             onChange={(k) => set(withNight({ ...t, kind: k, break_kind: k === "split" ? t.break_kind || "fixed" : "" }))}
-            options={[["fixed", "Fixed"], ["flexible", "Flexible"], ["flexible_core", "Flexible + core"], ["split", "Split"]]} />
+            options={allowed([["fixed", "Fixed"], ["flexible", "Flexible"], ["flexible_core", "Flexible + core"], ["split", "Split"]], shiftTypes, t.kind)} />
         </Field>
       </div>
 
@@ -213,14 +231,14 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
           <div className="stack" style={{ gap: 12 }}>
             <div className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
               <Chips value={mode} onChange={pickMode}
-                options={[["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"], ["templates", "Break templates"]]} />
+                options={allowed([["none", "No break"], ["fixed", "Fixed break"], ["flexible", "Flexible break"], ["templates", "Break templates"]], breakTypes, mode, ["none"])} />
               {t.day_break && <BreakTimes x={t.day_break} set={(b) => set({ ...t, day_break: b })} />}
             </div>
             {error?.field?.("day_break") && <small className="err">{error.field("day_break")}</small>}
             {mode === "templates" && (
           <Field label="" name="break_ids" error={error}>
             <div className="chips">
-              {(brks.data?.items ?? []).map((b) => (
+              {offered.map((b) => (
                 <button key={b.id} type="button" className={`chip${ids.includes(b.id) ? " on" : ""}`} title={brkText(b)}
                   onClick={() => set({ ...t, break_ids: ids.includes(b.id) ? ids.filter((x) => x !== b.id) : [...ids, b.id] })}>
                   {b.name} · {b.minutes} min
@@ -228,9 +246,10 @@ function TimesForm({ t, set, error }: { t: Times; set: (t: Times) => void; error
               ))}
               <button type="button" className="chip" onClick={() => setNewTpl(true)}>+ Template</button>
             </div>
+            {scope === "branch" && <small className="muted">Breaks for {branchIds.length ? "this shift's branches" : "every branch"}.</small>}
           </Field>
             )}
-            {newTpl && <NewTemplate onClose={() => setNewTpl(false)} onDone={(b) => { brks.reload(); set({ ...t, _mode: "templates", day_break: null, break_ids: [...ids, b.id] }); }} />}
+            {newTpl && <NewTemplate branchIds={branchIds} onClose={() => setNewTpl(false)} onDone={(b) => { brks.reload(); set({ ...t, _mode: "templates", day_break: null, break_ids: [...ids, b.id] }); }} />}
           </div>
         )}
       </div>
@@ -303,6 +322,12 @@ function CreateShift({ branches, onClose, onDone }: { branches: { value: string;
   const act = useAction();
   const [head, setHead] = useState({ code: "", name: "", branch_ids: [] as string[], valid_from: today() });
   const [t, setT] = useState<Times>({ ...DEFAULT_TIMES });
+  const { shiftTypes } = useShiftSettings();
+  // A new shift starts on a type the organisation uses (Fixed unless it is turned off).
+  useEffect(() => {
+    if (!shiftTypes.includes(t.kind)) setT((x) => withNight({ ...x, kind: shiftTypes[0], break_kind: shiftTypes[0] === "split" ? "fixed" : "" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shiftTypes.join()]);
   const save = () =>
     act.run(() => api("/attendance/shifts", { body: { ...head, ...timesBody(t) } })).then((r) => {
       if (r) {
@@ -318,9 +343,9 @@ function CreateShift({ branches, onClose, onDone }: { branches: { value: string;
         <Field label="Branches" name="branch_ids" error={act.error}>
           <MultiSelect value={head.branch_ids} onChange={(v) => setHead({ ...head, branch_ids: v })} options={branches} placeholder="All branches" search />
         </Field>
-        <Field label="Starts from" name="valid_from" error={act.error}><input type="date" value={head.valid_from} onChange={(e) => setHead({ ...head, valid_from: e.target.value })} /></Field>
+        <Field label="Starts from" name="valid_from" error={act.error}><DateInput value={head.valid_from} onChange={(e) => setHead({ ...head, valid_from: e.target.value })} /></Field>
       </div>
-      <TimesForm t={t} set={setT} error={act.error} />
+      <TimesForm t={t} set={setT} error={act.error} branchIds={head.branch_ids} />
       <ErrorBox error={act.error} fields={["code", "name", "branch_ids", "valid_from", ...Object.keys(DEFAULT_TIMES)]} />
     </Modal>
   );
@@ -387,9 +412,9 @@ function ShiftDetail({ shift, manage, branches, onClose, onChanged }: { shift: S
         {adding && (
           <Card title="New version" actions={<><Button onClick={() => setAdding(false)}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={addVersion}>Save version</Button></>}>
             <div className="form-section">
-              <Field label="Starts from" name="valid_from" error={act.error}><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+              <Field label="Starts from" name="valid_from" error={act.error}><DateInput value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
             </div>
-            <TimesForm t={t} set={setT} error={act.error} />
+            <TimesForm t={t} set={setT} error={act.error} branchIds={branch} />
           </Card>
         )}
         <Table
@@ -538,7 +563,7 @@ function ImportShifts({ onClose, onDone }: { onClose: () => void; onDone: () => 
         {rows && (
           <>
             {(ok > 0 || failed > 0) && <p className="small">{ok} imported{failed ? `, ${failed} failed` : ""}.</p>}
-            <Table name="shift-import" exports={false} search={false} fill={false} rows={rows}
+            <Table name="shift-import" search={false} fill={false} rows={rows}
               cols={[
                 { h: "Line", c: (r) => r.line },
                 { h: "Code", c: (r) => r.v.code },

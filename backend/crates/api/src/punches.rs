@@ -183,6 +183,10 @@ pub async fn punch(State(state): State<AppState>, mut ctx: Ctx, req: Request) ->
         // Time flags with the employee's own PC-07/PC-08.
         flags = effective_time(m.client_time.unwrap(), m.uptime_time, received, m.queued, &s).1;
     }
+    // Shop closed: no app or web check-in at a closed branch until it is opened again (exempt staff still can).
+    if m.direction == "in" && crate::shop::closed_at(&mut ctx.tx, me, work_date, &s).await?.is_some() {
+        return Err(AppError::unprocessable("shop_closed", "Shop closed", "Your branch is closed for the day; check-in opens when it is opened again").into());
+    }
     if (app && !s.punch_app) || (!app && !s.punch_web) {
         return Err(disabled(if app { "PC-01.app" } else { "PC-01.web" }, "Punching from here is switched off"));
     }
@@ -721,6 +725,9 @@ struct ManualBatch {
     branch_id: Uuid,
     work_date: NaiveDate,
     reason: Option<String>,
+    /// "manual" (default): the entries are added to whatever was punched. "override": the day's device
+    /// punches and earlier manual entries stop counting, and the entries replace them.
+    mode: Option<String>,
     entries: Vec<ManualEntry>,
 }
 
@@ -738,6 +745,12 @@ pub async fn manual(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
     if req.entries.len() > 2000 {
         return Err(AppError::unprocessable("too_many_entries", "Too many entries", "At most 2,000 entries").into());
     }
+    let over = match req.mode.as_deref() {
+        None | Some("manual") => false,
+        Some("override") => true,
+        Some(_) => return Err(AppError::validation(vec![FieldError::new("mode", "invalid_value", "Use manual or override")]).into()),
+    };
+    let origin = if over { "hr_correction" } else { "device_failure" };
     let zone: String = sqlx::query_scalar("SELECT time_zone FROM app.branches WHERE id = $1").bind(req.branch_id).fetch_optional(&mut *ctx.tx).await?.ok_or_else(AppError::not_found)?;
     let em = em_settings(&mut ctx.tx, today()).await?;
     let batch = Uuid::new_v4();
@@ -761,13 +774,46 @@ pub async fn manual(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
             failed.push(fail("outside_employment"));
             continue;
         }
+        if over {
+            // The day's punches stop counting: device punches through an exclusion, earlier manual entries voided.
+            // Both are dated the way the punch list dates them (local date at the branch where made).
+            let excluded = sqlx::query(
+                "INSERT INTO app.punch_adjudications (org_id, punch_id, punched_at, employee_id, kind, origin, reason)
+                 SELECT p.org_id, p.id, p.punched_at, p.employee_id, 'exclude', 'hr', $3
+                 FROM app.raw_punches p LEFT JOIN app.branches b ON b.id = p.branch_id
+                 WHERE p.employee_id = $1 AND p.punched_at >= $2::date - 1 AND p.punched_at < $2::date + 2
+                   AND (p.punched_at AT TIME ZONE coalesce(b.time_zone, $4))::date = $2
+                   AND NOT coalesce((SELECT a.kind = 'exclude' FROM app.punch_adjudications a WHERE a.punch_id = p.id AND a.kind IN ('exclude', 'include')
+                                     ORDER BY a.created_at DESC LIMIT 1), false)",
+            )
+            .bind(en.employee_id)
+            .bind(req.work_date)
+            .bind(format!("Overridden by manual attendance: {reason}"))
+            .bind(&zone)
+            .execute(&mut *ctx.tx)
+            .await?
+            .rows_affected();
+            let voided = sqlx::query(
+                "UPDATE app.manual_punches m SET voided_at = now(), voided_by = $3, void_reason = $4
+                 FROM app.branches b WHERE b.id = m.branch_id AND m.employee_id = $1 AND m.voided_at IS NULL
+                   AND (m.punched_at AT TIME ZONE b.time_zone)::date = $2",
+            )
+            .bind(en.employee_id)
+            .bind(req.work_date)
+            .bind(ctx.user_id)
+            .bind(format!("Overridden by manual attendance: {reason}"))
+            .execute(&mut *ctx.tx)
+            .await?
+            .rows_affected();
+            ctx.audit(MANUAL, "employee", en.employee_id, None, Some(json!({ "override": req.work_date, "punches_excluded": excluded, "manual_voided": voided, "batch_id": batch })), Some(&reason)).await?;
+        }
         let next_day = matches!((en.in_time, en.out_time), (Some(i), Some(o)) if o <= i);
         for (dir, t) in [("in", en.in_time), ("out", en.out_time)] {
             let Some(t) = t else { continue };
             let local = req.work_date.and_time(t) + Duration::days((dir == "out" && next_day) as i64);
             let mid: Uuid = sqlx::query_scalar(
                 "INSERT INTO app.manual_punches (org_id, employee_id, punched_at, direction, branch_id, origin, reason, batch_id)
-                 VALUES ($1, $2, $3 AT TIME ZONE $4, $5::app.punch_direction, $6, 'device_failure', $7, $8) RETURNING id",
+                 VALUES ($1, $2, $3 AT TIME ZONE $4, $5::app.punch_direction, $6, $9::app.manual_punch_origin, $7, $8) RETURNING id",
             )
             .bind(ctx.org_id)
             .bind(en.employee_id)
@@ -777,6 +823,7 @@ pub async fn manual(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
             .bind(req.branch_id)
             .bind(&reason)
             .bind(batch)
+            .bind(origin)
             .fetch_one(&mut *ctx.tx)
             .await?;
             ctx.audit(MANUAL, "manual_punch", mid, None, Some(json!({ "employee_id": en.employee_id, "local_time": local, "direction": dir, "batch_id": batch })), Some(&reason)).await?;

@@ -12,6 +12,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::NaiveDate;
+use payroll_core::settings::OrSettings;
 use payroll_core::shifts::ShiftTimes;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -64,6 +65,29 @@ async fn shift_doc(tx: &mut Tx, id: Uuid) -> ApiResult<Value> {
         .ok_or_else(|| AppError::not_found().into())
 }
 
+/// The OR settings in force on `on` (shift and break types).
+async fn or_settings(tx: &mut Tx, on: NaiveDate) -> ApiResult<OrSettings> {
+    let v: Option<Value> = sqlx::query_scalar(
+        "SELECT setting_values FROM app.org_settings_versions
+         WHERE settings_group = 'OR' AND valid_from <= $1 ORDER BY valid_from DESC, recorded_at DESC LIMIT 1",
+    )
+    .bind(on)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(v.map(|v| OrSettings::from_json(v).unwrap_or_else(|e| {
+        tracing::error!(error = %e, "stored OR settings unreadable; using defaults");
+        OrSettings::default()
+    }))
+    .unwrap_or_default())
+}
+
+/// Shift and break types turned off in Settings (as of today) can't go into a new version.
+async fn type_errors(tx: &mut Tx, t: &ShiftTimes, errs: &mut Vec<FieldError>) -> ApiResult<()> {
+    let or = or_settings(tx, today()).await?;
+    errs.extend(or.type_errors(t).into_iter().map(|(f, c, m)| FieldError::new(f, c, m)));
+    Ok(())
+}
+
 fn shift_errors(t: &ShiftTimes) -> ApiResult<()> {
     let errs: Vec<FieldError> = t.check().into_iter().map(|(f, c, m)| FieldError::new(f, c, m)).collect();
     if errs.is_empty() { Ok(()) } else { Err(AppError::validation(errs).into()) }
@@ -106,7 +130,7 @@ async fn load_breaks(tx: &mut Tx, own: &Map<String, Value>, times: &mut ShiftTim
 }
 
 /// `branch_ids`: active branches, no repeats; missing, null or [] = every branch.
-async fn branch_list(tx: &mut Tx, v: Option<&Value>, errs: &mut Vec<FieldError>) -> ApiResult<Vec<Uuid>> {
+pub(crate) async fn branch_list(tx: &mut Tx, v: Option<&Value>, errs: &mut Vec<FieldError>) -> ApiResult<Vec<Uuid>> {
     let ids: Vec<Uuid> = match v {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(v) => match serde_json::from_value(v.clone()) {
@@ -230,6 +254,7 @@ pub async fn create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiRes
     let branches = branch_list(&mut ctx.tx, own.get("branch_ids"), &mut errs).await?;
     load_breaks(&mut ctx.tx, &own, &mut times, &mut errs).await?;
     errs.extend(times.check().into_iter().map(|(f, c, m)| FieldError::new(f, c, m)));
+    type_errors(&mut ctx.tx, &times, &mut errs).await?;
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }
@@ -323,6 +348,7 @@ pub async fn version_create(mut ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderM
     let mut errs = Vec::new();
     let from = date_of(&own, "valid_from", &mut errs);
     load_breaks(&mut ctx.tx, &own, &mut times, &mut errs).await?;
+    type_errors(&mut ctx.tx, &times, &mut errs).await?;
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }

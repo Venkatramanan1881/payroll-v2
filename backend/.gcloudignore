@@ -1,0 +1,7 @@
+# What Cloud Build is not sent. Never the secrets or local files.
+.gcloudignore
+target/
+files/
+crates/api/files/
+.env
+*.env

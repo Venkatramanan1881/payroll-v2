@@ -157,7 +157,20 @@ pub async fn fan_out(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
     Ok(Json(json!({ "organisations": orgs.len(), "status_applied": applied, "reminded": reminded, "failed": failed })))
 }
 
-/// Dev only (no scheduler runs locally; started from main.rs with the outbox poller). Every organisation:
+/// Nightly (00:30 India time, Cloud Scheduler): the attendance and leave night jobs for every organisation in one
+/// call, so the scheduler needs one entry instead of one per organisation.
+// shortcut: one request runs every organisation in turn; Cloud Tasks per organisation (TSD §3.3) when it outgrows a request.
+pub async fn nightly(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    check_caller(&s, &headers)?;
+    let r = dev_attendance_jobs(&s, true).await.map_err(|e| {
+        tracing::warn!(error = %e, "nightly jobs failed");
+        AppError::internal()
+    })?;
+    tracing::info!(result = %r, "nightly jobs ran");
+    Ok(Json(r))
+}
+
+/// Also run in dev (no scheduler runs locally; started from main.rs with the outbox poller). Every organisation:
 /// Once `nightly` is set, J-AT3 (regularisation sweep, then days of the last week recalculated, so "absent, day
 /// still open" becomes absent). Days are no longer finalised daily (J-AT1 retired: the daily review settles them).
 /// One organisation failing doesn't stop the rest.

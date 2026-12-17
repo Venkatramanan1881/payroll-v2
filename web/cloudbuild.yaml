@@ -1,0 +1,8 @@
+# Builds the web image with the API's address baked in (see Dockerfile).
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "--build-arg", "API_URL=${_API_URL}", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]
+substitutions:
+  _API_URL: ""
+  _IMAGE: ""

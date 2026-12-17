@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const PERM: &str = "attendance.regularisation.approve";
-pub(crate) const OUTCOMES: [&str; 6] = ["informed_leave", "uninformed_leave", "permission", "mark", "half_day", "accepted"];
+pub(crate) const OUTCOMES: [&str; 7] = ["present", "informed_leave", "uninformed_leave", "permission", "mark", "half_day", "accepted"];
 const MAX_ITEMS: usize = 2000;
 
 const REVIEWED: &str =

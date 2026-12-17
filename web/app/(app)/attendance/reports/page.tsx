@@ -14,8 +14,12 @@ const REPORTS: { value: Code; label: string; about: string }[] = [
   { value: "r2", label: "Monthly register", about: "Each employee's status for every day in the range, with totals. P present · HD half day · A absent · A? absent, still open · WO weekly off · H holiday." },
 ];
 
-// Fixed widths where text would otherwise break mid-word; the other columns share what is left.
-const WIDTH: Record<string, string> = { work_date: "108px", employee_code: "130px", full_name: "13%", status: "140px", flags: "12%" };
+// Fixed widths where text would otherwise break mid-word; the other columns get room for their name (headWidth).
+const WIDTH: Record<string, string> = { work_date: "108px", employee_code: "130px", full_name: "13%", status: "120px", flags: "12%" };
+/** The narrowest each WIDTH column may get (the % ones included), to work out the table's minimum width. */
+const MIN_PX: Record<string, number> = { work_date: 108, employee_code: 130, full_name: 150, status: 120, flags: 120 };
+/** A column wide enough for its name on one line, plus the sort arrow, the filter and padding (12px bold ≈ 7.5px a letter). */
+const headWidth = (c: string) => Math.max(88, Math.ceil(label(c).length * 7.5) + 60);
 const MARK: Record<string, string> = { P: "good", HD: "warn", A: "bad", "A?": "bad", WO: "", H: "" };
 const COUNTS: [string, string[]][] = [["Present", ["P"]], ["Half", ["HD"]], ["Absent", ["A", "A?"]], ["Off", ["WO", "H"]]];
 
@@ -80,7 +84,7 @@ function Reports() {
         ]
       : columns.map((c) => ({
           h: label(c),
-          w: WIDTH[c],
+          w: WIDTH[c] ?? `${headWidth(c)}px`,
           // Daily attendance: the worked time opens that day's attendance log.
           c: (r: Record<string, unknown>) => (code === "r1" && c === "net_minutes" && r.employee_id ? <button className="btn link" style={{ textDecoration: "underline" }} title="Open attendance log" onClick={() => setLog(r)}>{show(c, r[c])}</button> : show(c, r[c])),
           right: /_(minutes|marks|days|hours|offs)$|^(holidays|adjustments)$/.test(c) }));
@@ -109,7 +113,8 @@ function Reports() {
             exports={can("report.export")}
             fit
             // The register keeps each day readable: past about three weeks the table scrolls sideways.
-            minWidth={code === "r2" ? 130 + 190 + 4 * 84 + dateCols.length * 38 : undefined}
+            // Other reports: every column's name, sort arrow and filter fit on one line; narrower screens scroll sideways.
+            minWidth={code === "r2" ? 130 + 190 + 4 * 84 + dateCols.length * 38 : columns.reduce((n, c) => n + (MIN_PX[c] ?? headWidth(c)), 0)}
           />
         </Card>
       </div>

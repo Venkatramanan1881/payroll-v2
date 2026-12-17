@@ -324,7 +324,7 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         _ => None,
     };
     let outcome = review.as_ref().map(|r| r.1.as_str());
-    let excused = matches!(outcome, Some("permission" | "accepted"));
+    let excused = matches!(outcome, Some("permission" | "accepted" | "present"));
     // PM-01: permissions already taken this month (converted automatically or chosen in the review).
     let taken: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM app.day_results WHERE employee_id = $1 AND is_current AND work_date >= date_trunc('month', $2::date)::date
@@ -506,6 +506,11 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     let mut permission_used = out.permission_used.map(|p| json!({ "from": p.0, "to": p.1, "minutes": (p.1 - p.0).num_minutes(), "by": "auto" }));
     let (mut leave, mut extra_cut) = (approved_leave, 0);
     match outcome.filter(|_| !full_leave) {
+        // The reviewer says the person worked (no punch reached the system): a full day present, nothing cut.
+        Some("present") => {
+            status = json!("present");
+            (out.deduction_days, out.late_mark, out.early_mark) = (0.0, false, false);
+        }
         Some("informed_leave") => {
             // shortcut: paid, with no balance debited, until the leave module brings balances.
             status = json!("leave");

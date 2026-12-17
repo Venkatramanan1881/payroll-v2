@@ -967,7 +967,7 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
                       <th key={c.i} className={[on && "filtered", c.tight && "tight"].filter(Boolean).join(" ") || undefined} title={on ? `Filtered: ${[...filters[c.i]].map((v) => v || "(Blank)").join(", ")}` : undefined} style={{ width: c.w, textAlign: c.right ? "right" : undefined }} aria-sort={sort?.i === c.i ? (sort.asc ? "ascending" : "descending") : undefined}>
                         <span className="th-in">
                           {sortable(c) ? (
-                            <button onClick={() => setSort(sort?.i === c.i ? { i: c.i, asc: !sort.asc } : { i: c.i, asc: true })} title="Sort">
+                            <button onClick={() => setSort(sort?.i === c.i ? { i: c.i, asc: !sort.asc } : { i: c.i, asc: true })} title={`Sort by ${label(c.h, c.i)}`}>
                               <span className="th-title">{c.h}</span>
                               {(!c.tight || sort?.i === c.i) && <Icon name={sort?.i === c.i ? (sort.asc ? "arrow_upward" : "arrow_downward") : "unfold_more"} />}
                             </button>

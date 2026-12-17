@@ -14,7 +14,7 @@ import { AttendanceLog } from "../days/AttendanceLog";
 import { ImportPanel } from "../_import";
 import { DateInput } from "@/components/DateTime";
 
-type Outcome = "informed_leave" | "uninformed_leave" | "permission" | "mark" | "half_day" | "accepted";
+type Outcome = "present" | "informed_leave" | "uninformed_leave" | "permission" | "mark" | "half_day" | "accepted";
 type Item = {
   employee: { id: string; employee_code: string; full_name: string };
   employee_id: string; work_date: string; status: string; kind: "absent" | "late_early" | "other";
@@ -37,11 +37,12 @@ const issue = (i: Item) =>
       : i.flags.length ? i.flags.map((f) => f.replace(/_/g, " ")).join(", ") : "Other";
 
 const LABEL: Record<Outcome, string> = {
-  informed_leave: "Informed leave", uninformed_leave: "Uninformed leave", permission: "Permission",
+  present: "Present", informed_leave: "Informed leave", uninformed_leave: "Uninformed leave", permission: "Permission",
   mark: "Late / early mark", half_day: "Half day", accepted: "Accept as is",
 };
 const CHOICES: Record<Item["kind"], Outcome[]> = {
-  absent: ["informed_leave", "uninformed_leave"],
+  // Present: worked, but no punch reached the system.
+  absent: ["present", "informed_leave", "uninformed_leave"],
   // A late check-in or early check-out becomes a permission or half a day.
   late_early: ["permission", "half_day"],
   other: ["accepted", "half_day", "informed_leave", "uninformed_leave"],
@@ -285,7 +286,7 @@ function DailyReview() {
           {(tab === "leave" ? leaveCount : lateCount) > 0 && rf.bar}
           {(tab === "leave" ? leaveCount : lateCount) > 0 && !rf.filtered.length && <Card><p className="muted">Nothing matches the filters. <button type="button" className="btn link" onClick={rf.clear}>Clear filters</button></p></Card>}
           {tab === "leave" ? (
-            leaveCount ? section("Absentees", groups.absent, ["informed_leave", "uninformed_leave"]) : <Card><p className="muted">No absentees on {fmtDate(f.date)}.</p></Card>
+            leaveCount ? section("Absentees", groups.absent, ["present", "informed_leave", "uninformed_leave"]) : <Card><p className="muted">No absentees on {fmtDate(f.date)}.</p></Card>
           ) : lateCount ? (
             <>
               {section("Late check-in and early check-out", groups.late_early, ["permission", "half_day"])}

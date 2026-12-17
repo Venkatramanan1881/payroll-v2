@@ -746,6 +746,14 @@ td:hover > .rcell { border-color: var(--accent); }
 .table.fit { table-layout: fixed; font-size: 13px; }
 .table.fit th { padding: 9px 8px; white-space: normal; }
 .table.fit td { padding: 8px; overflow-wrap: break-word; }
+/* Header cells: name and sort arrow together on one line, the filter at the cell's right edge (never beside the next
+   column's name). A name too long for its column ends in "…"; hovering shows it whole. */
+.table.fit th:not(.tight) { white-space: nowrap; }
+.table.fit th:not(.tight) .th-in { display: flex; width: 100%; gap: 4px; }
+.table.fit th:not(.tight) .th-in > button:not(.th-filter), .table.fit th:not(.tight) .th-in > .th-title { min-width: 0; overflow: hidden; }
+.table.fit th:not(.tight) .th-title { overflow: hidden; text-overflow: ellipsis; }
+.table.fit th:not(.tight) .ms { flex: none; }
+.table.fit th:not(.tight) .th-filter { flex: none; margin-left: auto; }
 .table.fit th.tight, .table.fit td.tight { padding-left: 1px; padding-right: 1px; text-align: center; }
 .table.fit th.tight .th-in { gap: 0; }
 .table.fit th.tight .th-filter { display: none; position: absolute; right: 0; bottom: 0; border: 0; padding: 0; background: var(--card); }

@@ -1,24 +1,11 @@
 "use client";
 import Link from "next/link";
-import { Card, Code, ErrorBox, Icon, PageHead, Pill, Skeleton, Table } from "@/components/ui";
+import { Card, Code, ErrorBox, Kpi, PageHead, Pill, Table } from "@/components/ui";
 import { today, useAccess, useApi, useCan } from "@/lib/hooks";
 
 type Row = { present: number; absent: number; late: number; missed_punches: number };
 type Dash = { date: string; branches: Row[] };
 type Issue = Record<string, unknown>;
-
-function Kpi({ l, v, i, href, loading }: { l: string; v: React.ReactNode; i: string; href?: string; loading?: boolean }) {
-  const body = (
-    <div className="card kpi">
-      <div className="kpi-top">
-        <span>{l}</span>
-        <span className="tile"><Icon name={i} fill /></span>
-      </div>
-      <div className="v">{loading ? <Skeleton w={64} h={26} /> : v}</div>
-    </div>
-  );
-  return href ? <Link href={href} style={{ color: "inherit", textDecoration: "none" }}>{body}</Link> : body;
-}
 
 const tags = (s: unknown) => (s ? <span className="row" style={{ gap: 4, flexWrap: "wrap" }}>{String(s).split(/,\s*/).map((f) => <Pill key={f} value={f} />)}</span> : "—");
 
@@ -31,7 +18,7 @@ export default function Overview() {
   const list = useApi<{ rows: Issue[] }>(can("report.r1") ? "/attendance/reports/absentees" : null, { from: day, to: day });
 
   const sum = (k: keyof Row) => (dash.data?.branches ?? []).reduce((n, r) => n + (Number(r[k]) || 0), 0);
-  const report = "/attendance/reports?report=absentees";
+  const report = "/attendance/reports?report=r1";
 
   if (!can("dashboard.attendance") && !can("report.r1"))
     return (
@@ -56,7 +43,7 @@ export default function Overview() {
         )}
         {can("report.r1") && (
           <Card title="Absent and irregular today" pad={false}>
-            <Table fill={false} exports={false}
+            <Table fill={false} tools={false}
               rows={list.error ? [] : list.data?.rows}
               empty="No absentees or irregular attendance today."
               cols={[

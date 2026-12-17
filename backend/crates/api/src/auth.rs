@@ -129,16 +129,21 @@ async fn succeeded(tx: &mut Tx, user: Uuid) -> ApiResult<()> {
 
 /// New session; refresh token is `<org>.<session>.<secret>` with only SHA-256(secret) stored (DATA_MODEL §6.3).
 async fn open_session(tx: &mut Tx, state: &AppState, org: Uuid, user: Uuid, kind: &str, device: Option<Uuid>) -> ApiResult<Value> {
+    open_session_for(tx, state, org, user, kind, device, REFRESH_TOKEN_DAYS * 24 * 60).await
+}
+
+/// A session that ends `minutes` from now whatever happens: refreshing rotates the token but never moves `expires_at`.
+pub(crate) async fn open_session_for(tx: &mut Tx, state: &AppState, org: Uuid, user: Uuid, kind: &str, device: Option<Uuid>, minutes: i64) -> ApiResult<Value> {
     let secret = random_secret();
     let sid: Uuid = sqlx::query_scalar(
         "INSERT INTO app.user_sessions (org_id, user_id, device_id, refresh_token_hash, expires_at)
-         VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING id",
+         VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5)) RETURNING id",
     )
     .bind(org)
     .bind(user)
     .bind(device)
     .bind(sha256(&secret))
-    .bind(REFRESH_TOKEN_DAYS as i32)
+    .bind(minutes as i32)
     .fetch_one(&mut **tx)
     .await?;
     Ok(tokens(state, org, user, sid, kind, &secret))

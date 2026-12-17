@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches, useShifts } from "@/lib/lookups";
 import { addDays } from "../_shared";
+import { DateInput } from "@/components/DateTime";
 
 type Waiver = { id: string; kind: string; work_date: string; branch_id: string | null; shift_id: string | null; reason: string; state: string; withdraw_reason: string | null };
 
@@ -35,8 +36,8 @@ export default function WaiversAndOutages() {
       {waive && (
         <>
           <div className="filters">
-            <Field label="From"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-            <Field label="To"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+            <Field label="From"><DateInput value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+            <Field label="To"><DateInput value={to} onChange={(e) => setTo(e.target.value)} /></Field>
           </div>
           <ErrorBox error={list.error ?? (withdrawing ? null : act.error)} />
           <Card title="Waivers" pad={false}>
@@ -79,7 +80,7 @@ function NewWaiver({ branches, shifts, onClose, onDone }: { branches: Opt[]; shi
     <Modal open title="New waiver" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Create</Button></>}>
       <div className="grid2">
         <Field label="Kind" name="kind" error={act.error}><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[{ value: "late", label: "Late arrival" }, { value: "early", label: "Early departure" }]} /></Field>
-        <Field label="Date" name="work_date" error={act.error}><input type="date" value={f.work_date} onChange={(e) => setF({ ...f, work_date: e.target.value })} /></Field>
+        <Field label="Date" name="work_date" error={act.error}><DateInput value={f.work_date} onChange={(e) => setF({ ...f, work_date: e.target.value })} /></Field>
         <Field label="Branch" name="branch_id" error={act.error}><Select value={f.branch_id} onChange={(v) => setF({ ...f, branch_id: v })} options={branches} placeholder="Any branch" /></Field>
         <Field label="Shift" name="shift_id" error={act.error}><Select value={f.shift_id} onChange={(v) => setF({ ...f, shift_id: v })} options={shifts} placeholder="Any shift" /></Field>
         <Field label="Reason" name="reason" error={act.error} wide><textarea rows={2} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
@@ -100,8 +101,8 @@ function Outage({ branches }: { branches: Opt[] }) {
       <p className="muted" style={{ marginTop: 0 }}>Fills missing punches from shift times as manual punches for everyone at the branch. At most 31 days, not in the future.</p>
       <div className="grid2">
         <Field label="Branch" name="branch_id" error={act.error}><Select value={f.branch_id} onChange={(v) => setF({ ...f, branch_id: v })} options={branches} placeholder="Choose…" /></Field>
-        <Field label="From" name="from" error={act.error}><input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></Field>
-        <Field label="To" name="to" error={act.error}><input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></Field>
+        <Field label="From" name="from" error={act.error}><DateInput value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></Field>
+        <Field label="To" name="to" error={act.error}><DateInput value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></Field>
         <Field label="Reason" name="reason" error={act.error}><input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
       {result && <div className="note">{result.affected_employees} employees affected · {result.queued} employees queued for recalculation.</div>}

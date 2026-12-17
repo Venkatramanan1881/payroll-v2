@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, Card, ErrorBox, Field, fmtDate, Modal, Pill, ReasonDialog, Select, Table, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi } from "@/lib/hooks";
+import { DateInput } from "@/components/DateTime";
 
 type Ref = { id: string; code: string; name: string };
 type Person = { id: string; employee_code: string; full_name: string };
@@ -81,7 +82,7 @@ function AskShift({ onClose, onDone }: { onClose: () => void; onDone: () => void
         <Tabs value={kind} onChange={setKind} tabs={[{ value: "change", label: "Different shift" }, { value: "swap", label: "Swap with a colleague" }]} />
         <div className="grid2">
           <Field label="Date" name="work_date" error={act.error} required>
-            <input type="date" min={tomorrow()} value={date} onChange={(e) => (setDate(e.target.value), setShift(""), setColleague(""))} />
+            <DateInput min={tomorrow()} value={date} onChange={(e) => (setDate(e.target.value), setShift(""), setColleague(""))} />
           </Field>
           <Field label="My shift that day">
             <input readOnly value={o ? (o.current ? `${o.current.code} · ${o.current.name}` : "No shift (weekly off or none)") : ""} />

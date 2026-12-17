@@ -2,6 +2,7 @@
 //! A key that is missing takes the BRD default, so an organisation with no saved version works as-is.
 
 use crate::employee_code::CodePattern;
+use crate::shifts::{SessionBreak, ShiftKind, ShiftTimes};
 use chrono::{Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
@@ -107,6 +108,26 @@ pub enum Language {
     Hindi,
 }
 
+/// Where break templates are set: one list for the whole organisation, or a list per branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BreakScope {
+    Organisation,
+    Branch,
+}
+
+/// A kind of break a shift may have, on top of "no break" (always allowed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BreakType {
+    /// The shift's own break in a set window.
+    Fixed,
+    /// The shift's own break of so many minutes, taken any time.
+    Flexible,
+    /// Named break templates (BK-09).
+    Templates,
+}
+
 /// OR settings group (BRD OR-01..OR-04, AC-OR-04.1 defaults).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -116,6 +137,9 @@ pub struct OrSettings {
     pub week_start_day: u32,             // OR-02: ISO, 1 = Monday
     pub languages: Vec<Language>,        // OR-03
     pub currency: String,                // OR-04: ISO 4217
+    pub break_scope: BreakScope,         // break templates for the whole organisation, or per branch
+    pub shift_types: Vec<ShiftKind>,     // the shift types this organisation uses; at least one
+    pub break_types: Vec<BreakType>,     // the break types it uses; none = shifts have no breaks
 }
 
 impl Default for OrSettings {
@@ -126,7 +150,42 @@ impl Default for OrSettings {
             week_start_day: 1,
             languages: vec![Language::English],
             currency: "INR".into(),
+            break_scope: BreakScope::Organisation,
+            shift_types: vec![ShiftKind::Fixed, ShiftKind::Flexible, ShiftKind::FlexibleCore, ShiftKind::Split],
+            break_types: vec![BreakType::Fixed, BreakType::Flexible, BreakType::Templates],
         }
+    }
+}
+
+impl OrSettings {
+    /// Reads a stored version; unknown keys are ignored.
+    pub fn from_json(v: serde_json::Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(v)
+    }
+
+    /// (field, code, message) for each part of a new shift version that uses a shift or break type turned off.
+    /// Checked when a shift version is saved; versions saved earlier keep working.
+    pub fn type_errors(&self, t: &ShiftTimes) -> Vec<(String, &'static str, String)> {
+        let off = |f: &str, m: &str| (f.to_string(), "type_off", m.to_string());
+        let mut e = Vec::new();
+        if !self.shift_types.contains(&t.kind) {
+            e.push(off("kind", "This shift type is turned off in Settings"));
+        }
+        let allowed = |k: SessionBreak| match k {
+            SessionBreak::None => true,
+            SessionBreak::Fixed => self.break_types.contains(&BreakType::Fixed),
+            SessionBreak::Flexible => self.break_types.contains(&BreakType::Flexible),
+        };
+        if t.day_break.as_ref().is_some_and(|b| !allowed(b.break_kind)) {
+            e.push(off("day_break", "This break type is turned off in Settings"));
+        }
+        if t.half_sessions.as_ref().is_some_and(|h| h.iter().any(|s| !allowed(s.break_kind))) {
+            e.push(off("half_sessions", "This break type is turned off in Settings"));
+        }
+        if !t.breaks.is_empty() && !self.break_types.contains(&BreakType::Templates) {
+            e.push(off("break_ids", "Break templates are turned off in Settings"));
+        }
+        e
     }
 }
 
@@ -176,6 +235,9 @@ pub fn check_group(group: &str, values: &serde_json::Map<String, serde_json::Val
             }
             if s.currency.len() != 3 || !s.currency.chars().all(|c| c.is_ascii_uppercase()) {
                 e.push(("currency".into(), "Use a 3-letter currency code such as INR".into()));
+            }
+            if s.shift_types.is_empty() {
+                e.push(("shift_types".into(), "Turn on at least one shift type".into()));
             }
             e
         })),
@@ -235,6 +297,21 @@ mod tests {
         let errs = check_group("EM", &m(serde_json::json!({ "mandatory_fields": ["full_name"] }))).unwrap().unwrap_err();
         assert_eq!(errs[0].0, "mandatory_fields");
         assert!(check_group("XX", &serde_json::Map::new()).is_none());
+    }
+
+    #[test]
+    fn shift_and_break_types_turned_off_are_named() {
+        use crate::shifts::DayBreak;
+        let all = OrSettings::default();
+        let split = ShiftTimes { kind: ShiftKind::Split, ..ShiftTimes::default() };
+        let lunch = ShiftTimes { day_break: Some(DayBreak { break_kind: SessionBreak::Flexible, break_minutes: 60, break_start: None, break_end: None }), ..ShiftTimes::default() };
+        assert!(all.type_errors(&split).is_empty() && all.type_errors(&lunch).is_empty());
+        let fixed_only = OrSettings { shift_types: vec![ShiftKind::Fixed], break_types: vec![BreakType::Fixed], ..OrSettings::default() };
+        assert_eq!(fixed_only.type_errors(&split)[0].0, "kind");
+        assert_eq!(fixed_only.type_errors(&lunch)[0].0, "day_break");
+        assert!(fixed_only.type_errors(&ShiftTimes::default()).is_empty());
+        let none = check_group("OR", &serde_json::json!({ "shift_types": [] }).as_object().unwrap().clone()).unwrap().unwrap_err();
+        assert_eq!(none[0].0, "shift_types");
     }
 
     #[test]

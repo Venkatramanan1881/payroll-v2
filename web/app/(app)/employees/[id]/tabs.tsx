@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useList, useShifts } from "@/lib/lookups";
 import { Job, jobIds, JOB_REQUIRED, JobFields, named, statusOpts } from "../parts";
+import { DateInput } from "@/components/DateTime";
 
 type P = { e: any; reload: () => void };
 const ok = async (p: Promise<unknown>) => (await p, true);
@@ -73,8 +74,8 @@ export function OverviewTab({ e, reload }: P) {
           rows={[
             ["Master branch", named(j.master_branch)],
             ["Allowed branches", (j.allowed_branches ?? []).map(named).join(", ") || "—"],
-            ["Department", named(j.department)],
-            ["Designation", named(j.designation)],
+            ["Department", j.department?.name ?? "—"],
+            ["Designation", j.designation?.name ?? "—"],
             ["Category", named(j.category)],
             ["Employee type", named(j.employee_type)],
             ["Contractor", named(j.contractor)],
@@ -138,7 +139,7 @@ export function JobTab({ e, reload }: P) {
       <Card title="Dated job change" actions={<Button kind="main" onClick={save} disabled={act.busy || !Object.keys(changes).length}>Save change</Button>}>
         <div className="grid2" style={{ marginBottom: 14 }}>
           <Field label="Effective from" name="effective_from" error={act.error} hint="A past date supersedes from that date">
-            <input type="date" value={from} onChange={(x) => setFrom(x.target.value)} />
+            <DateInput value={from} onChange={(x) => setFrom(x.target.value)} />
           </Field>
           <Field label="Reason" name="reason" error={act.error}>
             <input value={reason} onChange={(x) => setReason(x.target.value)} />
@@ -155,7 +156,7 @@ export function JobTab({ e, reload }: P) {
         )}
       </Card>
       <Card title="Scheduled changes" pad={false}>
-        <Table fill={false}
+        <Table fill={false} tools={false}
           rows={hist.data ? scheduled : null}
           empty="No scheduled changes."
           cols={[
@@ -188,7 +189,7 @@ export function HistoryTab({ e }: P) {
     <div className="stack">
       <ErrorBox error={h.error} />
       <Card title="Job versions" pad={false}>
-        <Table fill={false}
+        <Table fill={false} tools={false}
           rows={h.data?.job_versions}
           cols={[
             { h: "From", c: (v: any) => fmtDate(v.valid_from) },
@@ -201,10 +202,10 @@ export function HistoryTab({ e }: P) {
         />
       </Card>
       <Card title="Status" pad={false}>
-        <Table fill={false} rows={h.data?.status} cols={[{ h: "Status", c: (s: any) => <Pill value={s.status} /> }, { h: "From", c: (s: any) => fmtDate(s.effective_from) }, { h: "Superseded", c: (s: any) => fmtTime(s.superseded_at) }]} />
+        <Table fill={false} tools={false} rows={h.data?.status} cols={[{ h: "Status", c: (s: any) => <Pill value={s.status} /> }, { h: "From", c: (s: any) => fmtDate(s.effective_from) }, { h: "Superseded", c: (s: any) => fmtTime(s.superseded_at) }]} />
       </Card>
       <Card title="Employment periods" pad={false}>
-        <Table fill={false}
+        <Table fill={false} tools={false}
           rows={h.data?.periods}
           cols={[
             { h: "Joined", c: (p: any) => fmtDate(p.joining_date) },
@@ -215,7 +216,7 @@ export function HistoryTab({ e }: P) {
         />
       </Card>
       <Card title="Personal detail changes" pad={false}>
-        <Table fill={false} rows={h.data?.personal_changes} empty="No changes." cols={[{ h: "Field", c: (c: any) => c.field }, { h: "Old", c: (c: any) => val(c.old) }, { h: "New", c: (c: any) => val(c.new) }, { h: "By", c: (c: any) => c.by }, { h: "When", c: (c: any) => fmtTime(c.at) }]} />
+        <Table fill={false} tools={false} rows={h.data?.personal_changes} empty="No changes." cols={[{ h: "Field", c: (c: any) => c.field }, { h: "Old", c: (c: any) => val(c.old) }, { h: "New", c: (c: any) => val(c.new) }, { h: "By", c: (c: any) => c.by }, { h: "When", c: (c: any) => fmtTime(c.at) }]} />
       </Card>
     </div>
   );
@@ -250,12 +251,12 @@ export function StatusTab({ e, reload }: P) {
               <Select value={f.to_status} onChange={(v) => setF({ ...f, to_status: v })} options={statusOpts.filter((o) => o.value !== e.status?.value)} placeholder="Choose…" />
             </Field>
             <Field label="Effective date" name="effective_date" error={act.error} hint={exit ? "For an exit: the day after the last working day" : undefined}>
-              <input type="date" value={f.effective_date} onChange={(x) => setF({ ...f, effective_date: x.target.value })} />
+              <DateInput value={f.effective_date} onChange={(x) => setF({ ...f, effective_date: x.target.value })} />
             </Field>
             {exit && (
               <>
                 <Field label="Last working day" name="exit.last_working_day" error={act.error}>
-                  <input type="date" value={f.last_working_day} onChange={(x) => setF({ ...f, last_working_day: x.target.value })} />
+                  <DateInput value={f.last_working_day} onChange={(x) => setF({ ...f, last_working_day: x.target.value })} />
                 </Field>
                 <Field label="Exit reason" name="exit.exit_reason_id" error={act.error}>
                   <Select value={f.exit_reason_id} onChange={(v) => setF({ ...f, exit_reason_id: v })} options={exitReasons.options} placeholder="Choose…" />
@@ -274,7 +275,7 @@ export function StatusTab({ e, reload }: P) {
       )}
       <Card title="Requests" pad={false}>
         <ErrorBox error={reqs.error} />
-        <Table fill={false}
+        <Table fill={false} tools={false}
           rows={reqs.data?.items}
           empty="No status requests."
           cols={[
@@ -324,7 +325,7 @@ export function PortalTab({ e, reload }: P) {
       )}
       {e.can?.issue_pin && (
         <Card title="Signed-in devices" pad={false} actions={can("attendance.device_binding.reset") && <Button onClick={() => setAsk("binding")}>Reset phone binding</Button>}>
-          <Table fill={false} rows={devices.data} empty="No devices yet." cols={[{ h: "Platform", c: (d: any) => d.platform }, { h: "First seen", c: (d: any) => fmtTime(d.first_seen_at) }, { h: "Last seen", c: (d: any) => fmtTime(d.last_seen_at) }]} />
+          <Table fill={false} tools={false} rows={devices.data} empty="No devices yet." cols={[{ h: "Platform", c: (d: any) => d.platform }, { h: "First seen", c: (d: any) => fmtTime(d.first_seen_at) }, { h: "Last seen", c: (d: any) => fmtTime(d.last_seen_at) }]} />
         </Card>
       )}
       {!e.can?.issue_pin && can("attendance.device_binding.reset") && (
@@ -377,7 +378,7 @@ export function ProbationTab({ e, reload }: P) {
     <Card title="Probation" actions={<Button kind="main" onClick={save} disabled={act.busy}>Save</Button>}>
       <div className="grid2">
         <Field label="Probation end date" name="probation_end_date" error={act.error}>
-          <input type="date" value={f.probation_end_date} onChange={(x) => setF({ ...f, probation_end_date: x.target.value })} />
+          <DateInput value={f.probation_end_date} onChange={(x) => setF({ ...f, probation_end_date: x.target.value })} />
         </Field>
         <Field label="Reason" name="reason" error={act.error}>
           <input value={f.reason} onChange={(x) => setF({ ...f, reason: x.target.value })} />
@@ -452,7 +453,7 @@ export function AttendanceTab({ e, reload }: P) {
         <Card title="Shifts" actions={<Button kind="main" onClick={saveShifts} disabled={sh.busy}>Save shifts</Button>}>
           <div className="grid2">
             <Field label="Effective from" name="effective_from" error={sh.error}>
-              <input type="date" value={s.effective_from} onChange={(x) => setS({ ...s, effective_from: x.target.value })} />
+              <DateInput value={s.effective_from} onChange={(x) => setS({ ...s, effective_from: x.target.value })} />
             </Field>
             <Field label="Default shift" name="default_shift_id" error={sh.error}>
               <Select value={s.default_shift_id} onChange={(v) => setS({ ...s, default_shift_id: v })} options={shifts.options} placeholder="— None —" />
@@ -478,7 +479,7 @@ export function AttendanceTab({ e, reload }: P) {
         {can("attendance.policy.manage") && (
           <div className="grid2">
             <Field label="Effective from" name="effective_from" error={ps.error}>
-              <input type="date" value={p.effective_from} onChange={(x) => setP({ ...p, effective_from: x.target.value })} />
+              <DateInput value={p.effective_from} onChange={(x) => setP({ ...p, effective_from: x.target.value })} />
             </Field>
             <Field label="Employee's own policy set" name="policy_set_id" error={ps.error} hint="None = inherit from type, category, department or branch">
               <Select value={p.policy_set_id} onChange={(v) => setP({ ...p, policy_set_id: v })} options={(sets.data?.items ?? []).filter((x) => x.state !== "inactive").map((x) => ({ value: x.id, label: x.name }))} placeholder="— Inherit —" />
@@ -513,13 +514,13 @@ export function RejoinTab({ e, reload }: P) {
       <p className="muted small">Keeps the employee code and starts a new employment period.</p>
       <div className="grid2" style={{ marginBottom: 14 }}>
         <Field label="Joining date" name="joining_date" error={act.error}>
-          <input type="date" value={f.joining_date} onChange={(x) => setF({ ...f, joining_date: x.target.value })} />
+          <DateInput value={f.joining_date} onChange={(x) => setF({ ...f, joining_date: x.target.value })} />
         </Field>
         <Field label="Initial status" name="initial_status" error={act.error}>
           <Select value={f.initial_status} onChange={(v) => setF({ ...f, initial_status: v })} options={[{ value: "active", label: "Active" }, { value: "probation", label: "Probation" }]} />
         </Field>
         <Field label="Probation end date" name="probation_end_date" error={act.error}>
-          <input type="date" value={f.probation_end_date} onChange={(x) => setF({ ...f, probation_end_date: x.target.value })} />
+          <DateInput value={f.probation_end_date} onChange={(x) => setF({ ...f, probation_end_date: x.target.value })} />
         </Field>
         <Field label="New mobile (if the old one is taken)" name="mobile" error={act.error}>
           <PhoneInput value={f.mobile} onChange={(v) => setF({ ...f, mobile: v })} />

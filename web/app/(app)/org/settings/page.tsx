@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { SettingMeta, SettingsForm } from "@/components/SettingsForm";
-import { Button, Code, ErrorBox, Field, Icon, Loading, PageHead, Select, TabTools, Tabs } from "@/components/ui";
+import { Button, Code, ErrorBox, Field, Icon, Loading, PageHead, Select, Tabs, TabTools, useDraft } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches } from "@/lib/lookups";
+import { DateInput } from "@/components/DateTime";
 
 type Group = "OR" | "EM" | "AC";
 type Part = { part: "org_short_code" | "branch_short_code" | "running_number" | "text"; value?: string };
@@ -99,6 +101,9 @@ const META: Record<Group, Record<string, SettingMeta>> = {
     week_start_day: { "x-code": "OR-02", section: "Calendar", title: "Week starts on", desc: "1 = Monday … 7 = Sunday." },
     currency: { "x-code": "OR-04", section: "Regional", title: "Currency", desc: "ISO 4217 code, e.g. INR." },
     languages: { "x-code": "OR-03", section: "Regional", title: "Languages", desc: "Offered in the employee portal.", options: ["english", "tamil", "hindi"] },
+    shift_types: { section: "Shifts", title: "Shift types used", desc: "New shifts can be only these types.", options: ["fixed", "flexible", "flexible_core", "split"] },
+    break_types: { section: "Shifts", title: "Break types used", desc: "The breaks a shift can have, besides no break. Templates are named breaks set in Settings.", options: ["fixed", "flexible", "templates"] },
+    break_scope: { section: "Shifts", title: "Break templates are set", enum: ["organisation", "branch"], desc: "For the whole organisation, or per branch. Per branch, a shift offers only the breaks of its branches." },
   },
   AC: {
     settings_change_approval: { "x-code": "AC-04", title: "Settings changes need Org Admin approval", desc: "A change by anyone else waits until an Org Admin approves it." },
@@ -127,8 +132,11 @@ export default function OrgSettings() {
   const can = useCan();
   const edit = can("org.settings.edit");
   const [asOf, setAsOf] = useState(today());
+  // Filters apply on Submit.
+  const dr = useDraft(asOf, setAsOf);
   const data = useApi<{ as_of: string; groups: Record<Group, Record<string, unknown>> }>("/org/settings", { as_of: asOf });
-  const [tab, setTab] = useState<Group>("EM");
+  const asked = useSearchParams().get("tab");
+  const [tab, setTab] = useState<Group>(asked === "OR" || asked === "AC" ? asked : "EM");
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [validFrom, setValidFrom] = useState(today());
   const [reason, setReason] = useState("");
@@ -162,8 +170,9 @@ export default function OrgSettings() {
       <TabTools className="filters list-tabs">
         <Tabs value={tab} onChange={setTab} tabs={[{ value: "EM", label: "Employee master" }, { value: "OR", label: "Organisation" }, { value: "AC", label: "Access control" }]} />
         <Field label="Settings as of">
-          <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+          <DateInput value={dr.draft} onChange={(e) => dr.setDraft(e.target.value)} />
         </Field>
+        {dr.submit}
       </TabTools>
       <ErrorBox error={data.error} />
       {!current ? (
@@ -180,7 +189,7 @@ export default function OrgSettings() {
               <span className="muted small">{dirty ? "Unsaved changes. Settings are versioned: pick when the new version applies." : saved ? `Saved. The new version applies from ${validFrom}.` : "No changes."}</span>
               <div className="row">
                 <Field label="Applies from" name="valid_from" error={act.error}>
-                  <input type="date" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
+                  <DateInput value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
                 </Field>
                 <Field label="Reason" name="reason" error={act.error}>
                   <input value={reason} placeholder="Why this change" onChange={(e) => setReason(e.target.value)} />

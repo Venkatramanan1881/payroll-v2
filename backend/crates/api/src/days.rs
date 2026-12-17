@@ -1,5 +1,5 @@
 //! Day results (API_CONTRACTS Package 2 §7, §10, §12): the recalculation that runs the S6 engine and stores a
-//! version (J-AT2), finalising (J-AT1), the nightly sweep (J-AT3), DY1–DY3 and self-service M1–M3.
+//! version (J-AT2), the nightly sweep (J-AT3), DY1–DY3 and self-service M1–M3.
 //! Inputs are read and the result stored under a per employee-date lock; a result is stored only when the
 //! input fingerprint changed (INV-AT-09, DM-04).
 // shortcut: a change touching a locked date is skipped, not shadow-recalculated into an adjustment (S9, on hold).
@@ -13,8 +13,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
-use payroll_core::day::{self, DayInput, Dir, Overlays, Punch};
-use payroll_core::policy::{AtSettings, WeeklyOffMode};
+use payroll_core::day::{self, DayInput, Dir, Overlays, PeriodCounts, Punch};
+use payroll_core::policy::{AtSettings, CounterReset, EarlyCounter, PunchOnLeave, ShiftOverlap, ToPermission, WeeklyOffMode};
 use payroll_core::shifts::ShiftTimes;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -128,6 +128,47 @@ pub(crate) async fn schedule(tx: &mut Tx, employee: Uuid, date: NaiveDate, s: &A
     }))
 }
 
+/// The approved version of shift `shift` in force on `date`, as times.
+pub(crate) async fn shift_times(tx: &mut Tx, shift: Uuid, date: NaiveDate) -> ApiResult<Option<ShiftTimes>> {
+    let v: Option<Value> = sqlx::query_scalar(&format!("SELECT {TIMES} FROM app.shifts s {VERSION} WHERE s.id = $1"))
+        .bind(shift)
+        .bind(date)
+        .fetch_optional(&mut **tx)
+        .await?
+        .flatten();
+    v.map(serde_json::from_value::<ShiftTimes>).transpose().map_err(|_| AppError::internal().into())
+}
+
+/// The shift the employee works on `date`: none on a weekly off, when not employed, or with no shift.
+pub(crate) async fn worked_shift(tx: &mut Tx, employee: Uuid, date: NaiveDate) -> ApiResult<Option<ShiftTimes>> {
+    let s = crate::policies::settings_for(tx, employee, date).await?;
+    Ok(schedule(tx, employee, date, &s).await?.filter(|x| !x.weekly_off).and_then(|x| x.shift))
+}
+
+/// The 5-minute rule between a shift on `date` and the shifts worked the day before and after.
+/// Some(message) when it is broken, naming both shifts' times.
+pub(crate) async fn gap_problem(tx: &mut Tx, employee: Uuid, date: NaiveDate, sh: &ShiftTimes) -> ApiResult<Option<String>> {
+    let dname = |d: NaiveDate| d.format("%a %-d %b").to_string();
+    let say = |da: NaiveDate, end: NaiveDateTime, db: NaiveDate, start: NaiveDateTime| {
+        format!(
+            "There must be at least {} minutes between two shifts ({} ends {}, {} starts {})",
+            day::MIN_SHIFT_GAP_MINUTES, dname(da), end.format("%H:%M"), dname(db), start.format("%H:%M")
+        )
+    };
+    let (prev, next) = (date - Duration::days(1), date + Duration::days(1));
+    if let Some(p) = worked_shift(tx, employee, prev).await? {
+        if let Some((e, s)) = day::too_close(prev, &p, date, sh) {
+            return Ok(Some(say(prev, e, date, s)));
+        }
+    }
+    if let Some(n) = worked_shift(tx, employee, next).await? {
+        if let Some((e, s)) = day::too_close(date, sh, next, &n) {
+            return Ok(Some(say(date, e, next, s)));
+        }
+    }
+    Ok(None)
+}
+
 /// Recalculates one employee-date. Returns the new version, or None when nothing changed, the date is in
 /// the future or locked, or the employee wasn't employed (an old result is then withdrawn).
 pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveDate, reason: &str) -> ApiResult<Option<i32>> {
@@ -223,7 +264,7 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         let moved: Option<NaiveDate> = r.get("moved");
         let owner = match moved {
             Some(m) => Some(m),
-            None => match day::assign(at, &refs, s.shift_overlap) {
+            None => match day::assign(at, &refs, ShiftOverlap::NearestBoundary) {
                 Some((x, o)) => {
                     overlap |= o && x == d;
                     Some(x)
@@ -256,9 +297,51 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     .bind(sched.shift_version)
     .fetch_all(&mut **tx)
     .await?;
+    // The daily review's outcome for this day (RV-01): a permission or "accepted" excuses the late / early marks
+    // before the calculation; leave and half day replace the result after it (below).
+    let review: Option<(Uuid, String, Option<chrono::NaiveTime>, Option<chrono::NaiveTime>)> = sqlx::query_as(
+        "SELECT id, outcome, permission_from, permission_to FROM app.day_reviews WHERE employee_id = $1 AND work_date = $2 AND superseded_at IS NULL",
+    )
+    .bind(employee)
+    .bind(d)
+    .fetch_optional(&mut **tx)
+    .await?;
+    // Approved leave on this day (leave module): a full day replaces the result; a half day moves the expected
+    // time (half_leave). Off days inside a leave stay weekly off / holiday; sandwiched off days are leave.
+    let leave_rows: Vec<(Uuid, String, String, bool, String, String)> = sqlx::query_as(
+        "SELECT r.id, x.portion, x.kind, x.paid, t.code, t.name FROM app.leave_request_days x JOIN app.leave_requests r ON r.id = x.request_id
+         JOIN app.leave_types t ON t.id = r.leave_type_id WHERE x.employee_id = $1 AND x.work_date = $2 AND r.state = 'approved' AND x.kind <> 'off' ORDER BY x.portion",
+    )
+    .bind(employee)
+    .bind(d)
+    .fetch_all(&mut **tx)
+    .await?;
+    let has = |p: &str| leave_rows.iter().any(|l| l.1 == p);
+    let full_leave = has("full") || (has("first_half") && has("second_half"));
+    let half_leave = match (full_leave, has("first_half"), has("second_half")) {
+        (false, true, false) => Some(day::HalfLeave::FirstHalf),
+        (false, false, true) => Some(day::HalfLeave::SecondHalf),
+        _ => None,
+    };
+    let outcome = review.as_ref().map(|r| r.1.as_str());
+    let excused = matches!(outcome, Some("permission" | "accepted"));
+    // PM-01: permissions already taken this month (converted automatically or chosen in the review).
+    let taken: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.day_results WHERE employee_id = $1 AND is_current AND work_date >= date_trunc('month', $2::date)::date
+           AND work_date < $2 AND jsonb_typeof(detail->'permission_used') = 'object'",
+    )
+    .bind(employee)
+    .bind(d)
+    .fetch_one(&mut **tx)
+    .await?;
     let overlays = Overlays {
-        late_waived: s.late_bulk_waiver && waivers.iter().any(|w| w.1 == "late"),
-        early_waived: s.early_bulk_waiver && waivers.iter().any(|w| w.1 == "early"),
+        late_waived: (s.late_bulk_waiver && waivers.iter().any(|w| w.1 == "late")) || excused,
+        early_waived: (s.early_bulk_waiver && waivers.iter().any(|w| w.1 == "early")) || excused,
+        early_arrival_approved: outcome == Some("accepted"),
+        permissions_left: (s.permissions_per_period as i64 - taken).max(0) as u32,
+        permission_unit_minutes: s.permission_minutes,
+        shop_closed_at: crate::shop::closed_at(tx, employee, d, &s).await?,
+        half_leave,
         ..Overlays::default()
     };
     // Grace uses this period (LA-04, EC-03).
@@ -301,6 +384,22 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     .bind(d)
     .fetch_optional(&mut **tx)
     .await?;
+    // Marks and counted minutes earlier in each counter period (LA-18 late, EC-17 early; combined uses LA-18).
+    let early_reset = if s.early_counter == EarlyCounter::Combined { s.late_counter_reset } else { s.early_counter_reset };
+    let (ls, es) = (day::period_start(d, s.late_counter_reset), day::period_start(d, early_reset));
+    let (lm, em, lmin, emin): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE late_mark AND work_date >= $3), count(*) FILTER (WHERE early_mark AND work_date >= $4),
+                coalesce(sum((detail->>'late_penalty_minutes')::int) FILTER (WHERE work_date >= $3), 0)::int8,
+                coalesce(sum((detail->>'early_penalty_minutes')::int) FILTER (WHERE work_date >= $4), 0)::int8
+         FROM app.day_results WHERE employee_id = $1 AND is_current AND work_date < $2 AND work_date >= least($3, $4)",
+    )
+    .bind(employee)
+    .bind(d)
+    .bind(ls)
+    .bind(es)
+    .fetch_one(&mut **tx)
+    .await?;
+    let period = PeriodCounts { late_marks: lm as u32, early_marks: em as u32, late_minutes: lmin, early_minutes: emin };
     let input = DayInput {
         date: d,
         shift: sched.shift.as_ref(),
@@ -314,6 +413,7 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         early_grace_left: left(s.early_grace_uses, early_used),
         past_cutoff: today > d + Duration::days(s.rg_window_days as i64),
         today,
+        period,
     };
 
     // The fingerprint holds every input the engine reads, including what "today" decides for it.
@@ -323,6 +423,8 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         "weekly_off": sched.weekly_off, "holiday": sched.holiday, "presence": presence_around, "waivers": waivers.iter().map(|w| w.0).collect::<Vec<_>>(),
         "grace": [input.late_grace_left, input.early_grace_left], "cutoff": input.past_cutoff, "overlap": overlap, "not_detected": not_detected, "no_roster": no_roster,
         "pending": today < d + Duration::days(s.absent_apply_days as i64 + 1), "override": override_row.as_ref().map(|o| o.0),
+        "review": review.as_ref().map(|x| x.0), "permissions_left": input.overlays.permissions_left, "period": [lm, em, lmin, emin], "shop_closed": input.overlays.shop_closed_at,
+        "leave": leave_rows.iter().map(|l| json!([l.0, l.1, l.3])).collect::<Vec<_>>(),
     });
     let fp: String = Sha256::digest(fp_doc.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     if current.as_ref().is_some_and(|c| c.1 == fp) {
@@ -341,6 +443,26 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     }
     let mut status = serde_json::to_value(out.status).expect("status serialises");
     let mut net = out.net_minutes;
+    let leave_doc = |l: &(Uuid, String, String, bool, String, String)| json!({ "request_id": l.0, "portion": l.1, "kind": l.2, "paid": l.3, "type": { "code": l.4, "name": l.5 } });
+    let mut approved_leave = Value::Null;
+    if full_leave {
+        // Paid leave costs nothing here (the balance was debited); unpaid leave is a day's loss of pay.
+        let paid = leave_rows.iter().all(|l| l.3);
+        status = json!("leave");
+        (out.deduction_days, out.late_mark, out.early_mark) = (if paid { 0.0 } else { 1.0 }, false, false);
+        if !input.punches.is_empty() && s.punch_on_leave == PunchOnLeave::Flag {
+            out.flags.push(day::PUNCHED_ON_LEAVE);
+        }
+        out.rules.push(("LM-R4", format!("on approved leave: {}", leave_rows.iter().map(|l| l.4.as_str()).collect::<Vec<_>>().join(" + "))));
+        approved_leave = json!({ "kind": "approved", "paid": paid, "days": leave_rows.iter().map(leave_doc).collect::<Vec<_>>() });
+    } else if half_leave.is_some() {
+        let l = &leave_rows[0];
+        if !l.3 {
+            out.deduction_days += 0.5;
+        }
+        out.rules.push(("LM-08", format!("half day of approved leave: {} ({})", l.4, l.1.replace('_', " "))));
+        approved_leave = json!({ "kind": "approved_half", "paid": l.3, "days": [leave_doc(l)] });
+    }
     let mut overrides = Vec::new();
     // A day override from an HR correction wins over the calculation (C1); it is shown in the explanation.
     if let Some((oid, ost, onet, fields)) = &override_row {
@@ -363,13 +485,68 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         overrides.push(json!({ "id": oid, "status": ost, "net_minutes": onet, "fields": fields }));
     }
     let rounded = if net == out.net_minutes { out.net_minutes_rounded } else { net };
-    let window_end = sched.shift.as_ref().map(|sh| day::window(d, sh).1).unwrap_or((d + Duration::days(1)).and_hms_opt(0, 0, 0).expect("midnight"));
+    // What the daily review preselects (the reviewer can change it): an absence with no punches is uninformed
+    // leave; late / early a permission while the allowance lasts and it fits in one (PM-01 / PM-02), else half a day.
+    let st = status.as_str().unwrap_or("");
+    let to_permission = s.late_to_permission != ToPermission::Off || s.early_to_permission != ToPermission::Off;
+    let suggested = if matches!(st, "absent" | "absent_pending") && out.first_in.is_none() {
+        "uninformed_leave"
+    } else if out.late_minutes > 0 || out.early_minutes > 0 || out.late_mark || out.early_mark {
+        if to_permission && input.overlays.permissions_left > 0 && out.late_minutes + out.early_minutes <= s.permission_minutes as i64 {
+            "permission"
+        } else {
+            "half_day"
+        }
+    } else if st == "half_day" {
+        "half_day"
+    } else {
+        "accepted"
+    };
+    // The review's outcome replaces the calculated result for leave and half day (a permission was applied above).
+    let mut permission_used = out.permission_used.map(|p| json!({ "from": p.0, "to": p.1, "minutes": (p.1 - p.0).num_minutes(), "by": "auto" }));
+    let (mut leave, mut extra_cut) = (approved_leave, 0);
+    match outcome.filter(|_| !full_leave) {
+        Some("informed_leave") => {
+            // shortcut: paid, with no balance debited, until the leave module brings balances.
+            status = json!("leave");
+            (out.deduction_days, out.late_mark, out.early_mark) = (0.0, false, false);
+            leave = json!({ "kind": "informed" });
+        }
+        Some("uninformed_leave") => {
+            // UL-01: uses up a leave (paid from the balance) or is loss of pay; UL-02 adds days of pay cut on top.
+            status = json!("absent");
+            out.deduction_days = if s.uninformed_leave_debits_leave { 0.0 } else { 1.0 };
+            (out.late_mark, out.early_mark) = (false, false);
+            extra_cut = s.uninformed_leave_extra_cut_days;
+            leave = json!({ "kind": "uninformed", "debits_leave": s.uninformed_leave_debits_leave, "extra_cut_days": extra_cut });
+        }
+        Some("half_day") => {
+            status = json!("half_day");
+            (out.deduction_days, out.late_mark, out.early_mark) = (0.5, false, false);
+        }
+        // Entered on someone's behalf with the times it covers (to before from runs into the next day).
+        Some("permission") if review.as_ref().is_some_and(|r| r.2.is_some() && r.3.is_some()) => {
+            let r = review.as_ref().unwrap();
+            let (f, t) = (d.and_time(r.2.unwrap()), d.and_time(r.3.unwrap()));
+            let t = if t <= f { t + chrono::Duration::days(1) } else { t };
+            permission_used = Some(json!({ "from": f, "to": t, "minutes": (t - f).num_minutes(), "by": "on_behalf" }));
+        }
+        Some("permission") if permission_used.is_none() => {
+            permission_used = Some(json!({ "from": out.first_in, "to": out.last_out, "minutes": out.late_minutes + out.early_minutes, "by": "review" }));
+        }
+        _ => {}
+    }
+    if let Some(o) = outcome {
+        out.rules.push(("RV-01", format!("reviewed: {}", o.replace('_', " "))));
+    }
     let detail = json!({
         "shift": sched.shift_doc,
         "sessions": out.sessions.iter().map(|x| json!({ "start": x.start, "end": x.end, "minutes": x.minutes, "branch_id": x.branch })).collect::<Vec<_>>(),
         "gross_minutes": out.gross_minutes, "break_minutes": out.break_minutes, "deduct_minutes": out.deduct_minutes,
         "late_grace_used": out.late_grace_used, "early_grace_used": out.early_grace_used,
-        "permission_used": out.permission_used.map(|p| json!({ "from": p.0, "to": p.1 })),
+        "late_penalty_minutes": out.late_penalty_minutes, "early_penalty_minutes": out.early_penalty_minutes, "penalty_days": out.penalty_days,
+        "permission_used": permission_used,
+        "review": review.as_ref().map(|r| json!({ "id": r.0, "outcome": r.1 })), "review_by": s.review_by, "suggested": suggested, "permissions_left": input.overlays.permissions_left, "leave": leave, "extra_pay_cut_days": extra_cut,
         "costed_branches": out.costed.iter().map(|c| json!({ "branch_id": c.0.unwrap_or(sched.master), "minutes": c.1 })).collect::<Vec<_>>(),
         "local_zone": sched.zone,
         "explanation": {
@@ -380,6 +557,17 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         },
     });
     let version = current.as_ref().map_or(1, |c| c.0 + 1);
+    // What later days in the period count from this one; when it changes they are recalculated (below).
+    let counted = (out.late_mark, out.early_mark, out.late_penalty_minutes, out.early_penalty_minutes);
+    let before: Option<(bool, bool, Option<i32>, Option<i32>)> = sqlx::query_as(
+        "SELECT late_mark, early_mark, (detail->>'late_penalty_minutes')::int, (detail->>'early_penalty_minutes')::int
+         FROM app.day_results WHERE employee_id = $1 AND work_date = $2 AND is_current",
+    )
+    .bind(employee)
+    .bind(d)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let was = before.map(|(a, b, c, e)| (a, b, c.unwrap_or(0) as i64, e.unwrap_or(0) as i64)).unwrap_or((false, false, 0, 0));
     sqlx::query("UPDATE app.day_results SET is_current = false WHERE employee_id = $1 AND work_date = $2 AND is_current")
         .bind(employee)
         .bind(d)
@@ -391,8 +579,7 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
                                       policy_version_id, first_in, last_out, net_minutes, net_minutes_rounded, late_minutes, early_minutes,
                                       late_mark, early_mark, deduction_days, flags, detail)
          VALUES ($1, $2, $3, $4, $5, $6, $7::app.day_status, $8, $9, $10, $11::timestamp AT TIME ZONE $22, $12::timestamp AT TIME ZONE $22,
-                 $13, $14, $15, $16, $17, $18, $19::float8::numeric, $20,
-                 jsonb_set($21, '{finalise_after}', to_jsonb(($23::timestamp AT TIME ZONE $22) + interval '1 hour')))",
+                 $13, $14, $15, $16, $17, $18, $19::float8::numeric, $20, $21)",
     )
     .bind(org)
     .bind(employee)
@@ -416,7 +603,6 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     .bind(&flags)
     .bind(detail)
     .bind(&sched.zone)
-    .bind(window_end)
     .execute(&mut **tx)
     .await?;
     sqlx::query("INSERT INTO app.outbox_events (org_id, event_type, aggregate_type, aggregate_id, payload) VALUES ($1, 'DayResultChanged', 'employee', $2, $3)")
@@ -425,7 +611,35 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         .bind(json!({ "employee_id": employee, "work_date": d, "version": version, "status": status }))
         .execute(&mut **tx)
         .await?;
+    // Period penalties: a mark or counted minutes changed here, so the later days of the period (up to today)
+    // count differently. Their marks don't depend on the count, so this never cascades further.
+    let penalties = s.late_count_penalty || s.early_count_penalty || s.late_minutes_penalty || s.early_minutes_penalty;
+    if penalties && counted != was && d < today {
+        let end = [s.late_counter_reset, early_reset]
+            .iter()
+            .map(|r| period_end(d, *r))
+            .max()
+            .expect("two resets")
+            .min(today);
+        sqlx::query("INSERT INTO app.outbox_events (org_id, event_type, aggregate_type, aggregate_id, payload) VALUES ($1, 'RecalculationRequested', 'employee', $2, $3)")
+            .bind(org)
+            .bind(employee)
+            .bind(json!({ "employee_ids": [employee], "from": d + Duration::days(1), "to": end, "reason": "period count changed" }))
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(Some(version))
+}
+
+/// The last day of the counter period containing `d`.
+fn period_end(d: NaiveDate, r: CounterReset) -> NaiveDate {
+    let start = day::period_start(d, r);
+    let months = match r {
+        CounterReset::CalendarMonth | CounterReset::PayrollPeriod => 1,
+        CounterReset::Quarter => 3,
+        CounterReset::Year => 12,
+    };
+    start.checked_add_months(chrono::Months::new(months)).expect("date in range") - Duration::days(1)
 }
 
 /// Recalculates a range for one employee, one transaction per day so one bad day never blocks the rest.
@@ -530,27 +744,9 @@ pub(crate) async fn plan_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -
     Ok(plan)
 }
 
-// ---------- J-AT1 finalise, J-AT3 sweep ----------
-
-/// Finalises days whose window ended more than an hour ago with nothing open on them (§3.26, SM-AT-8):
-/// no pending flagged-punch review, no open regularisation request and no missed-punch flag.
-pub(crate) async fn finalise(s: &AppState, org: Uuid) -> ApiResult<u64> {
-    let mut tx = db::begin_tenant(&s.pool, org, None).await?;
-    let n = sqlx::query(
-        "UPDATE app.day_results d SET finalised_at = now()
-         WHERE d.is_current AND d.finalised_at IS NULL AND (d.detail->>'finalise_after')::timestamptz < now()
-           AND NOT ('missed_punch' = ANY(d.flags))
-           AND NOT EXISTS (SELECT 1 FROM app.regularisation_requests q WHERE q.employee_id = d.employee_id AND q.work_date = d.work_date
-                           AND q.state IN ('pending', 'escalated'))
-           AND NOT EXISTS (SELECT 1 FROM app.punch_reviews r WHERE r.employee_id = d.employee_id AND r.state = 'pending'
-                           AND r.punch_id::text IN (SELECT jsonb_array_elements_text(d.detail->'explanation'->'punches_used')))",
-    )
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    tx.commit().await?;
-    Ok(n)
-}
+// ---------- J-AT3 sweep ----------
+// Days are no longer finalised one by one (J-AT1 retired): the daily review settles exceptions, and only the
+// monthly period lock before payroll closes days.
 
 /// Nightly: every employee placed in the last SWEEP_DAYS days is recalculated; unchanged days are skipped
 /// by their fingerprint, so this only catches days without punches and "Absent – pending" turning absent.
@@ -565,22 +761,52 @@ pub(crate) async fn sweep(s: &AppState, org: Uuid) -> Result<usize, String> {
         .await
         .map_err(|e| e.to_string())?;
     t.commit().await.map_err(|e| e.to_string())?;
+    // A few employees at a time: each day takes its own lock, and the pool keeps room for live requests.
     let mut changed = 0;
-    for e in ids {
-        changed += recalc_range(s, org, e, from, to, "nightly sweep").await?;
+    for chunk in ids.chunks(SWEEP_AT_ONCE) {
+        let mut set = tokio::task::JoinSet::new();
+        for e in chunk.iter().copied() {
+            let s = s.clone();
+            set.spawn(async move { recalc_range(&s, org, e, from, to, "nightly sweep").await });
+        }
+        for r in set.join_all().await {
+            changed += r?;
+        }
     }
     Ok(changed)
 }
 
+const SWEEP_AT_ONCE: usize = 5;
+
 // ---------- DY1 / M3 list ----------
 
-const DAY: &str = "jsonb_build_object('employee', jsonb_build_object('id', e.id, 'employee_code', e.employee_code, 'full_name', e.full_name),
+/// A day that needs the daily review: absent or half day, late or early, a missed punch or another flag that
+/// needs a person, or unpaid minutes. Days with leave, or late / early turned into a permission, are not.
+macro_rules! exception_sql {
+    () => {
+        "(d.status IN ('absent', 'absent_pending', 'half_day') OR d.late_mark OR d.early_mark OR d.late_minutes > 0 OR d.early_minutes > 0
+          OR d.flags && ARRAY['missed_punch', 'auto_check_out', 'shift_not_detected', 'no_roster', 'flagged_punch', 'early_arrival_over',
+                              'unapproved_exit', 'after_shop_closed', 'session_too_long', 'too_many_punches', 'held_check_in',
+                              'window_overlap', 'untagged_punch']
+          OR coalesce((d.detail->>'deduct_minutes')::int, 0) > 0)"
+    };
+}
+pub(crate) const EXCEPTION: &str = exception_sql!();
+/// The current review of the day `d`, as JSON (null when none).
+pub(crate) const REVIEW: &str = "(SELECT jsonb_build_object('id', x.id, 'outcome', x.outcome, 'note', x.note, 'reviewed_at', x.reviewed_at, 'leave_type_id', x.leave_type_id,
+        'reviewed_by', (SELECT u.display_name FROM app.users u WHERE u.id = x.reviewed_by))
+     FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)";
+
+const DAY: &str = concat!("jsonb_build_object('employee', jsonb_build_object('id', e.id, 'employee_code', e.employee_code, 'full_name', e.full_name),
     'employee_id', d.employee_id, 'work_date', d.work_date, 'version', d.version,
-    'state', CASE WHEN d.finalised_at IS NULL THEN 'provisional' ELSE 'finalised' END, 'status', d.status,
+    'state', CASE WHEN EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)
+                  THEN 'reviewed' WHEN ", exception_sql!(), " THEN 'to_review' ELSE 'ok' END, 'status', d.status,
     'shift', d.detail->'shift', 'first_in', d.first_in, 'last_out', d.last_out, 'net_minutes', d.net_minutes, 'net_minutes_rounded', d.net_minutes_rounded,
     'late_minutes', d.late_minutes, 'early_minutes', d.early_minutes, 'late_mark', d.late_mark, 'early_mark', d.early_mark,
     'deduction_days', d.deduction_days, 'flags', to_jsonb(d.flags), 'branch', jsonb_build_object('id', b.id, 'short_code', b.short_code),
-    'costed_branches', d.detail->'costed_branches', 'calculated_at', d.calculated_at, 'reason', d.reason)";
+    'costed_branches', d.detail->'costed_branches', 'calculated_at', d.calculated_at, 'reason', d.reason,
+    'review', (SELECT jsonb_build_object('id', x.id, 'outcome', x.outcome, 'note', x.note, 'reviewed_at', x.reviewed_at)
+               FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL))");
 
 fn date_param(k: &str, v: &str) -> ApiResult<NaiveDate> {
     v.parse().map_err(|_| bad_param(k, "Use YYYY-MM-DD").into())
@@ -626,9 +852,15 @@ async fn list_days(mut ctx: Ctx, raw: Option<String>, only: Option<Uuid>) -> Api
             "department_id" => qb.push(" AND jv.department_id = ").push_bind(v.parse::<Uuid>().map_err(|_| bad_param("department_id", "Not an id"))?),
             "status" => qb.push(" AND d.status::text = ").push_bind(v),
             "flag" if v == "any" => qb.push(" AND cardinality(d.flags) > 0"),
+            "flag" if v == "exception" => qb.push(" AND ").push(EXCEPTION),
             "flag" => qb.push(" AND ").push_bind(v).push(" = ANY(d.flags)"),
             "late" => qb.push(if v == "true" { " AND d.late_minutes > 0" } else { " AND d.late_minutes = 0" }),
-            _ => qb.push(if v == "finalised" { " AND d.finalised_at IS NOT NULL" } else { " AND d.finalised_at IS NULL" }),
+            // state: reviewed, to_review (an exception not reviewed yet) or ok.
+            _ => qb.push(match v.as_str() {
+                "reviewed" => " AND EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)",
+                "to_review" => concat!(" AND ", exception_sql!(), " AND NOT EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)"),
+                _ => concat!(" AND NOT ", exception_sql!()),
+            }),
         };
     }
     if let Some(c) = cursor {

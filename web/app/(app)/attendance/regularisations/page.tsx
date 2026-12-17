@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, Modal, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, Modal, PageHead, Pill, ReasonDialog, Select, Table, TabTools, useDraft } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAccess, useAction, useApi, useCan } from "@/lib/hooks";
 import { EmployeePicker, toTime } from "../_shared";
+import { DateInput, TimeInput } from "@/components/DateTime";
 
 type Req = {
   id: string; employee: { id: string; employee_code: string; full_name: string }; work_date: string; kind: string;
@@ -25,15 +26,18 @@ export default function Regularisations() {
   const list = useApi<{ items: Req[] }>("/attendance/regularisations", f);
   const [open, setOpen] = useState<string | null>(null);
   const [raising, setRaising] = useState(false);
-  const set = (k: string) => (v: string) => setF({ ...f, [k]: v });
+  // Filters apply on Submit.
+  const dr = useDraft(f, setF);
+  const set = (k: string) => (v: string) => dr.setDraft({ ...dr.draft, [k]: v });
   return (
     <>
       <PageHead title="Regularisations">
         {can("attendance.regularisation.request") && <Button kind="main" icon="add" onClick={() => setRaising(true)}>Raise on behalf</Button>}
       </PageHead>
       <TabTools>
-        <Field label="From"><input type="date" value={f.from} onChange={(e) => set("from")(e.target.value)} /></Field>
-        <Field label="To"><input type="date" value={f.to} onChange={(e) => set("to")(e.target.value)} /></Field>
+        <Field label="From"><DateInput value={dr.draft.from} onChange={(e) => set("from")(e.target.value)} /></Field>
+        <Field label="To"><DateInput value={dr.draft.to} onChange={(e) => set("to")(e.target.value)} /></Field>
+        {dr.submit}
       </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>
@@ -147,7 +151,7 @@ function Raise({ onClose, onDone }: { onClose: () => void; onDone: () => void })
     <Modal open wide title="Raise regularisation on behalf" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Raise</Button></>}>
       <div className="grid2">
         <EmployeePicker value={f.employee_id} onChange={set("employee_id")} name="employee_id" error={act.error} />
-        <Field label="Work date" name="work_date" error={act.error}><input type="date" value={f.work_date} onChange={(e) => set("work_date")(e.target.value)} /></Field>
+        <Field label="Work date" name="work_date" error={act.error}><DateInput value={f.work_date} onChange={(e) => set("work_date")(e.target.value)} /></Field>
         <Field label="Kind" name="kind" error={act.error}><Select value={f.kind} onChange={set("kind")} options={opts(KINDS)} /></Field>
         {f.kind === "wrong_punch" ? (
           <>
@@ -156,8 +160,8 @@ function Raise({ onClose, onDone }: { onClose: () => void; onDone: () => void })
           </>
         ) : (
           <>
-            <Field label="In time" name="requested" error={act.error}><input type="time" value={f.in_time} onChange={(e) => set("in_time")(e.target.value)} /></Field>
-            <Field label="Out time"><input type="time" value={f.out_time} onChange={(e) => set("out_time")(e.target.value)} /></Field>
+            <Field label="In time" name="requested" error={act.error}><TimeInput value={f.in_time} onChange={(e) => set("in_time")(e.target.value)} /></Field>
+            <Field label="Out time"><TimeInput value={f.out_time} onChange={(e) => set("out_time")(e.target.value)} /></Field>
           </>
         )}
         <Field label="Reason" name="reason" error={act.error} wide><textarea rows={2} value={f.reason} onChange={(e) => set("reason")(e.target.value)} /></Field>

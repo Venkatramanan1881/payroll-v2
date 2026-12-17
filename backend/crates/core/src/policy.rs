@@ -60,7 +60,12 @@ choice!(AfterWindow { LossOfPay, DebitLeave });
 choice!(PenaltyOrder { Same, Own });
 choice!(Direction { Nearest, Down, Up });
 choice!(NoAction { Escalate, AutoApprove, AutoReject });
+choice!(SandwichSides { Leave, Absence, Either });
+choice!(SandwichCountsAs { SameType, Unpaid });
+choice!(PunchOnLeave { Ignore, Flag });
 choice!(OverLimit { Block, HrOnly });
+choice!(FlexibleMode { Strict, Lenient });
+choice!(ReviewBy { ReportingManager, BranchManager, HrOnly });
 
 /// One range of late (or early) minutes and what it does (LA-05, EC-04). `to` None = no upper end.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +120,13 @@ pub struct AtSettings {
     pub weekly_off_days: Vec<u8>,                 // SH-09 fixed (ISO weekdays)
     pub weekly_off_alternating: Vec<AlternateOff>, // SH-09 alternating
     pub shift_requests_enabled: bool,             // SH-12
+    pub shop_close_applies: bool,                 // SC-01: Shop closed checks these employees out and blocks their check-ins
+    pub shop_close_exempt_designations: Vec<uuid::Uuid>, // SC-02: designations it never applies to (e.g. security)
+    // FX flexible shifts
+    pub flexible_mode: FlexibleMode,              // FX-01: strict = only time inside the shift's band counts
+    pub flexible_expected_minutes: Option<u32>,   // FX-02 (None = the shift's required hours)
+    pub flexible_show_deviation: bool,            // FX-03: show the extra or missing time each day
+    pub flexible_max_minutes: Option<u32>,        // FX-04: most minutes a day can count (None = no cap)
     // PR punch reading
     pub reading_mode: ReadingMode,                // PR-01
     pub repeat_punch_seconds: u32,                // PR-02
@@ -240,6 +252,23 @@ pub struct AtSettings {
     pub holiday_needs_presence_around: bool,      // HD-03
     pub daily_wage_paid_holidays: bool,           // HD-04
     pub daily_wage_paid_weekly_offs: bool,        // HD-05
+    // PM permissions: late in or early out turned into a permission (LA-15 / EC-13), up to this many a month
+    pub permissions_per_period: u32,              // PM-01
+    pub permission_minutes: u32,                  // PM-02
+    // UL uninformed leave (chosen in the daily review)
+    pub uninformed_leave_debits_leave: bool,      // UL-01
+    pub uninformed_leave_extra_cut_days: u32,     // UL-02
+    // RV daily review of exceptions
+    pub review_by: ReviewBy,                      // RV-01
+    // LM leave requests and approval (leave types themselves are an organisation list)
+    pub leave_levels: u8,                         // LM-13: 1 = manager, 2 = manager then HR
+    pub leave_no_action: NoAction,                // LM-13
+    pub leave_no_action_days: u32,                // LM-13
+    pub sandwich: bool,                           // LM-16
+    pub sandwich_sides: SandwichSides,            // LM-17
+    pub sandwich_one_side: bool,                  // LM-18
+    pub sandwich_counts_as: SandwichCountsAs,     // LM-20
+    pub punch_on_leave: PunchOnLeave,             // LV-01
 }
 
 impl Default for AtSettings {
@@ -274,6 +303,12 @@ impl Default for AtSettings {
             weekly_off_days: vec![7],
             weekly_off_alternating: Vec::new(),
             shift_requests_enabled: false,
+            shop_close_applies: true,
+            shop_close_exempt_designations: Vec::new(),
+            flexible_mode: FlexibleMode::Lenient,
+            flexible_expected_minutes: None,
+            flexible_show_deviation: true,
+            flexible_max_minutes: None,
             reading_mode: ReadingMode::DirectionTagged,
             repeat_punch_seconds: 60,
             repeat_punch_keep: KeepPunch::First,
@@ -309,7 +344,7 @@ impl Default for AtSettings {
             late_compensation: false,
             late_compensation_max_minutes: 60,
             late_compensation_window: CompensationWindow::SameDay,
-            late_to_permission: ToPermission::Suggest,
+            late_to_permission: ToPermission::Automatic,
             late_regularisation: true,
             late_reasons: Vec::new(),
             late_bulk_waiver: true,
@@ -334,7 +369,7 @@ impl Default for AtSettings {
             early_minutes_per: None,
             early_counter: EarlyCounter::Separate,
             early_compensation: false,
-            early_to_permission: ToPermission::Suggest,
+            early_to_permission: ToPermission::Automatic,
             early_prior_approval: false,
             early_unapproved_exit: UnapprovedExit::Mark,
             early_hours_met_override: AutoOnOff::Auto,
@@ -346,7 +381,7 @@ impl Default for AtSettings {
             early_escalate_hr_after: 5,
             early_grace_on_adjusted_end: true,
             early_flexible: FlexibleLate::Auto,
-            early_arrival_from: EarlyArrivalFrom::ShiftStart,
+            early_arrival_from: EarlyArrivalFrom::PunchTime,
             early_arrival_max_minutes: 60,
             odd_punches: MissedRule::Flag,
             single_punch: MissedRule::Flag,
@@ -388,6 +423,19 @@ impl Default for AtSettings {
             holiday_needs_presence_around: false,
             daily_wage_paid_holidays: false,
             daily_wage_paid_weekly_offs: false,
+            permissions_per_period: 2,
+            permission_minutes: 60,
+            uninformed_leave_debits_leave: false,
+            uninformed_leave_extra_cut_days: 0,
+            review_by: ReviewBy::ReportingManager,
+            leave_levels: 1,
+            leave_no_action: NoAction::Escalate,
+            leave_no_action_days: 2,
+            sandwich: false,
+            sandwich_sides: SandwichSides::Either,
+            sandwich_one_side: false,
+            sandwich_counts_as: SandwichCountsAs::SameType,
+            punch_on_leave: PunchOnLeave::Flag,
         }
     }
 }
@@ -449,6 +497,8 @@ fn rules(s: &AtSettings) -> SettingErrors {
         "Each entry needs a day 1 to 7 and weeks of the month 1 to 5",
     );
     need(s.weekly_off_mode != WeeklyOffMode::Alternating || !s.weekly_off_alternating.is_empty(), "weekly_off_alternating", "Choose the alternating days");
+    need(s.flexible_expected_minutes.is_none_or(|m| (60..=1440).contains(&m)), "flexible_expected_minutes", "1 to 24 hours");
+    need(s.flexible_max_minutes.is_none_or(|m| (60..=1440).contains(&m)), "flexible_max_minutes", "1 to 24 hours");
     need(s.max_punches_per_day >= 2, "max_punches_per_day", "At least 2");
     need((1..=24).contains(&s.max_session_hours), "max_session_hours", "1 to 24 hours");
     let window = matches!(s.break_type, BreakType::Window);
@@ -474,6 +524,11 @@ fn rules(s: &AtSettings) -> SettingErrors {
     need(s.early_escalate_manager_after <= s.early_escalate_hr_after, "early_escalate_hr_after", "HR is told after the manager");
     need(s.web_allowed_ips.iter().all(|ip| ip.parse::<std::net::IpAddr>().is_ok() || ip.contains('/')), "web_allowed_ips", "Use IP addresses or CIDR ranges");
     need(!s.web_ip_restricted || !s.web_allowed_ips.is_empty(), "web_allowed_ips", "List the allowed addresses");
+    need(s.permissions_per_period <= 10, "permissions_per_period", "0 to 10");
+    need((15..=480).contains(&s.permission_minutes), "permission_minutes", "15 to 480 minutes");
+    need(s.uninformed_leave_extra_cut_days <= 5, "uninformed_leave_extra_cut_days", "0 to 5 days");
+    need((1..=2).contains(&s.leave_levels), "leave_levels", "1 (manager) or 2 (manager then HR)");
+    need((1..=30).contains(&s.leave_no_action_days), "leave_no_action_days", "1 to 30 days");
     slab_rules("late_slabs", &s.late_slabs, s.late_grace_minutes, false, &mut e);
     slab_rules("early_slabs", &s.early_slabs, s.early_grace_minutes, true, &mut e);
     e
@@ -498,6 +553,17 @@ pub const REMOVED: [(&str, &str); 6] = [
     ("PC-09", "DEC-14: work from home is version 3"),
     ("PC-11", "Version 1: HR Manager only"),
     ("LA-22", "Exempt groups get their own policy set; dated exemptions are waivers"),
+];
+
+/// Settings the platform fixes, kept in the document but not offered in the editor (the schema marks them
+/// `x-fixed` with the reason). Vendor support can still change one for an organisation whose device misbehaves.
+pub const FIXED: [(&str, &str); 6] = [
+    ("shift_overlap", "A punch inside two shifts' windows goes to the nearer shift start or end"),
+    ("repeat_punch_seconds", "Repeat punches within 60 seconds are one punch"),
+    ("repeat_punch_keep", "The first of repeat punches is kept"),
+    ("min_gap_minutes", "Sessions less than 5 minutes apart are joined"),
+    ("max_session_hours", "Sessions over 16 hours are flagged"),
+    ("max_punches_per_day", "More than 12 punches a day are flagged"),
 ];
 
 type Choices = Option<fn() -> Vec<Value>>;
@@ -532,6 +598,12 @@ const META: &[(&str, &str, &str, Choices)] = &[
     ("weekly_off_days", "SH-09", "Fixed weekly off days (1 = Monday)", None),
     ("weekly_off_alternating", "SH-09", "Alternating weekly offs (day and weeks of the month)", None),
     ("shift_requests_enabled", "SH-12", "Shift change and swap requests", None),
+    ("shop_close_applies", "SC-01", "Shop closed checks these employees out and blocks their check-ins", None),
+    ("shop_close_exempt_designations", "SC-02", "Designations Shop closed never applies to", None),
+    ("flexible_mode", "FX-01", "Flexible hours mode", Some(FlexibleMode::names)),
+    ("flexible_expected_minutes", "FX-02", "Expected minutes a day (empty = the shift's hours)", None),
+    ("flexible_show_deviation", "FX-03", "Show extra or missing time each day", None),
+    ("flexible_max_minutes", "FX-04", "Most minutes a day can count (empty = no cap)", None),
     ("reading_mode", "PR-01", "Punch reading mode", Some(ReadingMode::names)),
     ("repeat_punch_seconds", "PR-02", "Repeat-punch window (seconds)", None),
     ("repeat_punch_keep", "PR-03", "Repeat punch kept", Some(KeepPunch::names)),
@@ -646,6 +718,19 @@ const META: &[(&str, &str, &str, Choices)] = &[
     ("holiday_needs_presence_around", "HD-03", "Paid holiday needs presence the working day before and after", None),
     ("daily_wage_paid_holidays", "HD-04", "Daily-wage and hourly workers paid for holidays", None),
     ("daily_wage_paid_weekly_offs", "HD-05", "Daily-wage and hourly workers paid for weekly offs", None),
+    ("permissions_per_period", "PM-01", "Permissions per month", None),
+    ("permission_minutes", "PM-02", "One permission covers up to (minutes)", None),
+    ("uninformed_leave_debits_leave", "UL-01", "Uninformed leave also uses up a leave", None),
+    ("uninformed_leave_extra_cut_days", "UL-02", "Extra days of pay cut for an uninformed leave", None),
+    ("review_by", "RV-01", "Who reviews the daily exceptions", Some(ReviewBy::names)),
+    ("leave_levels", "LM-13", "Leave approval steps (1 = manager, 2 = manager then HR)", None),
+    ("leave_no_action", "LM-13", "Leave approver doesn't act", Some(NoAction::names)),
+    ("leave_no_action_days", "LM-13", "Days before a leave request is escalated or decided", None),
+    ("sandwich", "LM-16", "Sandwich rule", None),
+    ("sandwich_sides", "LM-17", "Sandwich applies when both sides are", Some(SandwichSides::names)),
+    ("sandwich_one_side", "LM-18", "Sandwich also with leave on one side only", None),
+    ("sandwich_counts_as", "LM-20", "Sandwiched days count as", Some(SandwichCountsAs::names)),
+    ("punch_on_leave", "LV-01", "Punches on a day of full-day leave", Some(PunchOnLeave::names)),
 ];
 
 /// PS5: the settings document as a JSON Schema, with BRD code, label, default and choices per key.
@@ -663,6 +748,9 @@ pub fn schema() -> Value {
             Value::Null => "null",
         };
         let mut p = json!({ "x-code": code, "title": label, "default": d, "type": kind });
+        if let Some((_, why)) = FIXED.iter().find(|(k, _)| k == key) {
+            p["x-fixed"] = json!(why);
+        }
         if let Some(f) = choices {
             p[if kind == "string" { "enum" } else { "x-actions" }] = Value::Array(f());
         }

@@ -666,14 +666,23 @@ async fn day_results_and_recalculation_end_to_end() {
     let (_, _, l) = call(&w, Method::GET, &list, hr, &[], None).await;
     assert_eq!(l["items"].as_array().map(Vec::len), Some(0), "{l}");
 
-    // J-AT1: the full day is past its window + 1 h and clear → finalised (so is the absent day before d1, calculated
-    // because a punch also recalculates the day before); the missed-punch days stay provisional.
-    let (s, _, b) = job("/internal/jobs/finalise", json!({ "org_id": w.org })).await;
-    assert_eq!((s, b["finalised"].as_i64()), (StatusCode::OK, Some(2)), "{b}");
+    // Daily review (J-AT1 retired): the clean day is "ok", the missed-punch day waits for review; the reviewer's
+    // outcome is saved, the day recalculated through the outbox, and it no longer counts as open.
     let (_, _, b) = call(&w, Method::GET, &day_uri(&d3), admin, &[], None).await;
-    assert_eq!((b["state"].as_str(), b["status"].as_str()), (Some("finalised"), Some("present")), "{b}");
+    assert_eq!((b["state"].as_str(), b["status"].as_str()), (Some("ok"), Some("present")), "{b}");
     let (_, _, b) = call(&w, Method::GET, &day_uri(&d2), admin, &[], None).await;
-    assert_eq!(b["state"], "provisional");
+    assert_eq!(b["state"], "to_review");
+    let (s, _, l) = call(&w, Method::GET, &format!("/v1/attendance/review?date={d2}"), admin, &[], None).await;
+    assert_eq!(s, StatusCode::OK, "{l}");
+    assert!(l["items"].as_array().is_some_and(|i| i.iter().any(|x| x["employee_id"] == json!(emp))), "{l}");
+    let body = json!({ "items": [{ "employee_id": emp, "work_date": d2, "outcome": "half_day" }] });
+    let (s, _, b) = call(&w, Method::POST, "/v1/attendance/review", admin, &[], Some(body.clone())).await;
+    assert_eq!((s, b["saved"].as_i64()), (StatusCode::OK, Some(1)), "{b}");
+    let (_, _, b) = call(&w, Method::POST, "/v1/attendance/review", admin, &[], Some(body)).await;
+    assert_eq!(b["unchanged"].as_i64(), Some(1), "{b}");
+    drain().await;
+    let (_, _, b) = call(&w, Method::GET, &day_uri(&d2), admin, &[], None).await;
+    assert_eq!((b["state"].as_str(), b["status"].as_str(), b["review"]["outcome"].as_str()), (Some("reviewed"), Some("half_day"), Some("half_day")), "{b}");
 
     // DY3: manual retry needs a reason and edit scope; queued through the outbox.
     let re = format!("/v1/attendance/employees/{emp}/days/recalculate");

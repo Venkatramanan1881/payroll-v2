@@ -374,6 +374,12 @@ async fn apply(ctx: &mut Ctx, r: &Locked) -> ApiResult<()> {
         if !still {
             return Err(AppError::conflict("roster_changed", "Roster changed", format!("The roster for {} changed since this was asked; it can only be rejected", r.date)).into());
         }
+        // Platform rule: at least 5 minutes between this shift and the ones the day before and after.
+        if let Some(times) = crate::days::shift_times(&mut ctx.tx, to, r.date).await? {
+            if let Some(msg) = crate::days::gap_problem(&mut ctx.tx, employee, r.date, &times).await? {
+                return Err(AppError::unprocessable("shift_gap", "Shifts too close", msg).into());
+            }
+        }
         let en = Entry { employee_id: employee, work_date: r.date, shift_id: Some(to), is_weekly_off: false };
         if replace_entry(ctx, &en, source).await? {
             ctx.audit(APPROVE, "employee", employee, None, Some(json!({ "roster": [{ "work_date": r.date, "shift_id": to }], "source": source })), None).await?;

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Select, Table, TabTools, useDraft } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAccess, useAction, useApi, useCan } from "@/lib/hooks";
 
@@ -15,6 +15,8 @@ export default function StatusRequests() {
   const can = useCan();
   const [state, setState] = useState("pending");
   const [mine, setMine] = useState(false);
+  // Filters apply on Submit.
+  const dr = useDraft({ state, mine }, (v) => { setState(v.state); setMine(v.mine); });
   const list = useApi<{ items: Req[]; next_cursor: string | null }>("/status-requests", { state, awaiting_me: mine || undefined });
   const act = useAction();
   const [pick, setPick] = useState<{ r: Req; a: Act } | null>(null);
@@ -39,10 +41,11 @@ export default function StatusRequests() {
     <>
       <PageHead title="Status requests" />
       <TabTools>
-        <Select value={state} onChange={setState} options={STATES} placeholder="Any state" />
+        <Select value={dr.draft.state} onChange={(v) => dr.setDraft({ ...dr.draft, state: v })} options={STATES} placeholder="Any state" />
         <label className="check">
-          <input type="checkbox" checked={mine} onChange={(x) => setMine(x.target.checked)} /> Awaiting me
+          <input type="checkbox" checked={dr.draft.mine} onChange={(x) => dr.setDraft({ ...dr.draft, mine: x.target.checked })} /> Awaiting me
         </label>
+        {dr.submit}
       </TabTools>
       <ErrorBox error={list.error} />
       <Card pad={false}>

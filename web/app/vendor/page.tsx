@@ -105,6 +105,20 @@ export default function Vendor() {
         ),
       )
       .then((r) => r && (setFlip(null), orgs.reload()));
+  // Opens a 1-hour session in the organisation as its own administrator (logged in its audit log), then
+  // switches this browser to it: the vendor session is replaced, so coming back means signing in again.
+  const [entering, setEntering] = useState<string | null>(null);
+  const logIn = (o: Org) => {
+    setEntering(o.id);
+    act
+      .run(() => api<{ access_token: string; refresh_token: string }>(`/vendor/organisations/${o.id}/sign-in`, { method: "POST" }))
+      .then((t) => {
+        setEntering(null);
+        if (!t) return;
+        tokens.set(t);
+        window.location.assign("/attendance/reports?report=r1");
+      });
+  };
   const list = orgs.data?.items;
   const kpis = [
     { l: "Organisations", v: list?.length, i: "domain" },
@@ -171,6 +185,7 @@ export default function Vendor() {
           </div>
         )}
         <ErrorBox error={orgs.error} />
+        {!form && !edit && !flip && <ErrorBox error={act.error} />}
         <Card pad={false}>
           <Table
             name="organisations"
@@ -196,6 +211,16 @@ export default function Vendor() {
                 right: true,
                 c: (o) => (
                   <div className="row" style={{ justifyContent: "flex-end" }}>
+                    <Button
+                      kind="link"
+                      disabled={entering !== null}
+                      onClick={() => {
+                        act.setError(null);
+                        logIn(o);
+                      }}
+                    >
+                      {entering === o.id ? "Logging in…" : "Log in"}
+                    </Button>
                     <Button
                       kind="link"
                       onClick={() => {

@@ -60,11 +60,11 @@ export default function Audit() {
         {input("actor_id", "Actor id")}
         {input("from", "From", "date")}
         {input("to", "To", "date")}
-        <Button kind="main" icon="filter_alt" onClick={() => setApplied(f)}>Apply</Button>
+        <Button kind="main" icon="check" onClick={() => setApplied(f)}>Submit</Button>
       </TabTools>
       <ErrorBox error={error} />
       <Card pad={false}>
-        <Table
+        <Table exports
           rows={items}
           onRow={setOpen}
           empty="No audit entries match."

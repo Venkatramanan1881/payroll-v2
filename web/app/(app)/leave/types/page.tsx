@@ -1,0 +1,264 @@
+"use client";
+import Link from "next/link";
+import { useState } from "react";
+import { Button, Card, Code, ErrorBox, Field, Modal, MultiSelect, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
+import { api } from "@/lib/api";
+import { useAction, useApi, useCan } from "@/lib/hooks";
+import { useList } from "@/lib/lookups";
+
+type LT = {
+  id: string; code: string; name: string; paid: boolean; half_day: boolean; credit_method: string; credit_days: number;
+  days_worked_per_credit: number | null; credit_at_start: boolean; joiner_rule: string; max_balance: number | null;
+  year_end: string; carry_max: number | null; encash_max: number | null; encash_rate: number; negative_allowed: number;
+  min_notice_days: number; max_consecutive_days: number | null; back_date_days: number | null; sandwich: boolean;
+  employee_type_ids: string[]; category_ids: string[]; after_probation: boolean; lapse_each_period: boolean; state: string; version: number; used?: boolean;
+};
+
+const METHODS: Record<string, string> = {
+  yearly_grant: "Granted at the start of the leave year",
+  monthly: "Credited every month",
+  quarterly: "Credited every quarter",
+  days_worked: "Earned by days worked",
+  none: "Not credited (HR adds days by hand)",
+};
+const YEAR_END: Record<string, string> = {
+  lapse: "Unused days lapse",
+  carry_forward: "Carry forward (up to a limit), the rest lapse",
+  encash: "Encash (up to a limit), the rest lapse",
+  carry_then_encash: "Carry forward, then encash, the rest lapse",
+};
+const JOINER: Record<string, string> = { prorated: "Pro-rated for the days employed", full: "Full credit", none: "No credit" };
+const opts = (m: Record<string, string>) => Object.entries(m).map(([value, label]) => ({ value, label }));
+
+const BLANK: Partial<LT> = {
+  code: "", name: "", paid: true, half_day: true, credit_method: "monthly", credit_days: 1, days_worked_per_credit: 20, credit_at_start: false,
+  joiner_rule: "prorated", max_balance: null, year_end: "lapse", carry_max: null, encash_max: null, encash_rate: 1, negative_allowed: 0,
+  min_notice_days: 0, max_consecutive_days: null, back_date_days: 3, sandwich: true, employee_type_ids: [], category_ids: [], after_probation: false,
+  lapse_each_period: false,
+};
+const KEYS = Object.keys(BLANK) as (keyof LT)[];
+
+/** How a type is credited, in a few words for the table. */
+function credit(t: LT) {
+  if (!t.paid) return "Unpaid (loss of pay)";
+  const d = `${t.credit_days} day${t.credit_days === 1 ? "" : "s"}`;
+  switch (t.credit_method) {
+    case "yearly_grant": return `${d} a year`;
+    case "monthly": return `${d} a month`;
+    case "quarterly": return `${d} a quarter`;
+    case "days_worked": return `${d} per ${t.days_worked_per_credit} days worked`;
+    default: return "Added by HR";
+  }
+}
+function yearEnd(t: LT) {
+  if (!t.paid) return "—";
+  if (t.lapse_each_period) return `Lapse each ${t.credit_method === "quarterly" ? "quarter" : "month"}`;
+  const cap = (x: number | null) => (x == null ? "all" : `up to ${x}`);
+  switch (t.year_end) {
+    case "carry_forward": return `Carry ${cap(t.carry_max)}`;
+    case "encash": return `Encash ${cap(t.encash_max)} at ${t.encash_rate}× pay`;
+    case "carry_then_encash": return `Carry ${cap(t.carry_max)}, encash ${cap(t.encash_max)} at ${t.encash_rate}×`;
+    default: return "Lapse";
+  }
+}
+
+/** Number input for an optional value: empty = no limit (null). */
+function Num({ value, onChange, step = 0.5, min = 0, placeholder }: { value: number | null | undefined; onChange: (v: number | null) => void; step?: number; min?: number; placeholder?: string }) {
+  return <input type="number" step={step} min={min} value={value ?? ""} placeholder={placeholder} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} />;
+}
+function Check({ label, value, onChange }: { label: string; value: boolean | undefined; onChange: (v: boolean) => void }) {
+  return (
+    <label className="row" style={{ gap: 8, alignItems: "center" }}>
+      <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+// Settings → Leave types (LM-01–12). Approval steps, the sandwich rule and punches on leave days are policy settings.
+export default function LeaveTypes() {
+  const can = useCan();
+  const manage = can("leave.manage");
+  const list = useApi<{ items: LT[] }>("/leave/types");
+  const types = useList("employee-types");
+  const cats = useList("categories");
+  const act = useAction();
+  const [edit, setEdit] = useState<LT | "new" | null>(null);
+  const [f, setF] = useState<Partial<LT>>(BLANK);
+  const [toggle, setToggle] = useState<LT | null>(null);
+  const [ran, setRan] = useState(false);
+  const set = (p: Partial<LT>) => setF({ ...f, ...p });
+
+  const open = (t: LT | "new") => {
+    act.setError(null);
+    setF(t === "new" ? BLANK : Object.fromEntries(KEYS.map((k) => [k, t[k]])));
+    setEdit(t);
+  };
+  const save = () => {
+    const body = Object.fromEntries(KEYS.map((k) => [k, f[k]]));
+    act
+      .run(() => (edit === "new" ? api("/leave/types", { body }) : api(`/leave/types/${(edit as LT).id}`, { method: "PATCH", body, version: (edit as LT).version })))
+      .then((r) => r && (setEdit(null), list.reload()));
+  };
+  const flip = (reason: string) => {
+    const t = toggle!;
+    act.run(() => api(`/leave/types/${t.id}/${t.state === "active" ? "deactivate" : "activate"}`, { body: { reason: reason || undefined }, version: t.version })).then((r) => r && (setToggle(null), list.reload()));
+  };
+  const runCredits = () => act.run(() => api("/leave/credits/run", { body: {} })).then((r) => r && setRan(true));
+
+  return (
+    <>
+      <PageHead title="Leave types" sub="Who gets which leave, how it builds up, and what happens at the end of the leave year" />
+      {manage && (
+        <TabTools to="head-actions" className="row">
+          <Button icon="autorenew" disabled={act.busy} onClick={runCredits}>Post credits now</Button>
+          <Button kind="main" icon="add" onClick={() => open("new")}>New leave type</Button>
+        </TabTools>
+      )}
+      <div className="note">
+        Credits are posted every night. Approval steps, the sandwich rule and punches on leave days are set per policy in{" "}
+        <Link href="/attendance/policies">Policy sets</Link> (LM-13, LM-16 to LM-20, LV-01). The leave year starts in the month set in{" "}
+        <Link href="/org/settings">Employee settings</Link>.
+        {ran && <div><b>Posting credits now. Balances update within a minute or two.</b></div>}
+      </div>
+      <ErrorBox error={list.error ?? (edit || toggle ? null : act.error)} />
+      <Card pad={false}>
+        <Table
+          rows={list.data?.items}
+          empty="No leave types yet. Add the leave your organisation gives, such as casual, sick and earned leave, and loss of pay."
+          cols={[
+            { h: "Code", c: (t) => <Code>{t.code}</Code> },
+            { h: "Name", c: (t) => t.name },
+            { h: "Credit", c: (t) => credit(t) },
+            { h: "Year end", c: (t) => yearEnd(t) },
+            { h: "Half days", c: (t) => (t.half_day ? "Yes" : "No") },
+            { h: "State", c: (t) => <Pill value={t.state} />, filter: ["active"] },
+            {
+              h: "",
+              right: true,
+              c: (t) =>
+                manage && (
+                  <span className="row" style={{ justifyContent: "flex-end" }}>
+                    <Button kind="link" onClick={() => open(t)}>Edit</Button>
+                    <Button kind="link" onClick={() => { act.setError(null); setToggle(t); }}>{t.state === "active" ? "Deactivate" : "Activate"}</Button>
+                  </span>
+                ),
+            },
+          ]}
+        />
+      </Card>
+      <Modal
+        open={!!edit}
+        wide
+        title={edit === "new" ? "New leave type" : `Edit ${(edit as LT | null)?.name ?? ""}`}
+        onClose={() => setEdit(null)}
+        footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Save</Button></>}
+      >
+        <h3 className="set-head">The leave</h3>
+        <div className="grid2">
+          <Field label="Code" name="code" error={act.error} hint="Up to 8 letters, such as CL" required><input value={f.code ?? ""} onChange={(e) => set({ code: e.target.value.toUpperCase() })} /></Field>
+          <Field label="Name" name="name" error={act.error} required><input value={f.name ?? ""} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label="Pay" name="paid" error={act.error}>
+            <Select value={f.paid ? "paid" : "unpaid"} onChange={(v) => set({ paid: v === "paid", credit_method: v === "paid" ? (f.credit_method === "none" ? "monthly" : f.credit_method) : "none" })} options={[{ value: "paid", label: "Paid, from a balance" }, { value: "unpaid", label: "Unpaid (loss of pay)" }]} />
+          </Field>
+          <Field label="Half days" name="half_day" error={act.error}><Check label="Can be taken as a half day" value={f.half_day} onChange={(v) => set({ half_day: v })} /></Field>
+        </div>
+
+        {f.paid && (
+          <>
+            <h3 className="set-head">How it builds up</h3>
+            <div className="grid2">
+              <Field label="Credit" name="credit_method" error={act.error} wide>
+                <Select value={f.credit_method} onChange={(v) => set({ credit_method: v, ...(v === "monthly" || v === "quarterly" ? {} : { lapse_each_period: false }) })} options={opts(METHODS)} />
+              </Field>
+              {f.credit_method !== "none" && (
+                <Field label={f.credit_method === "yearly_grant" ? "Days a year" : f.credit_method === "days_worked" ? "Days credited each time" : `Days each ${f.credit_method === "quarterly" ? "quarter" : "month"}`} name="credit_days" error={act.error}>
+                  <Num value={f.credit_days} onChange={(v) => set({ credit_days: v ?? 0 })} />
+                </Field>
+              )}
+              {f.credit_method === "days_worked" && (
+                <Field label="For every … days worked" name="days_worked_per_credit" error={act.error} hint="Present days; a half day counts half">
+                  <Num value={f.days_worked_per_credit} step={1} min={1} onChange={(v) => set({ days_worked_per_credit: v })} />
+                </Field>
+              )}
+              {(f.credit_method === "monthly" || f.credit_method === "quarterly") && !f.lapse_each_period && (
+                <Field label="Credited on" name="credit_at_start" error={act.error}>
+                  <Select value={f.credit_at_start ? "start" : "end"} onChange={(v) => set({ credit_at_start: v === "start" })} options={[{ value: "end", label: "The last day of the period" }, { value: "start", label: "The first day of the period" }]} />
+                </Field>
+              )}
+              {f.credit_method !== "none" && (
+                <Field label="Joiners in the middle of a period" name="joiner_rule" error={act.error} hint="The default; HR can choose per joiner when adding them">
+                  <Select value={f.joiner_rule} onChange={(v) => set({ joiner_rule: v })} options={opts(JOINER)} />
+                </Field>
+              )}
+              <Field label="Most days a balance can hold" name="max_balance" error={act.error} hint="Empty = no limit"><Num value={f.max_balance} onChange={(v) => set({ max_balance: v })} placeholder="No limit" /></Field>
+              <Field label="Can go below zero by" name="negative_allowed" error={act.error} hint="Days; 0 = never below zero"><Num value={f.negative_allowed} onChange={(v) => set({ negative_allowed: v ?? 0 })} /></Field>
+            </div>
+
+            <h3 className="set-head">End of the leave year</h3>
+            <div className="grid2">
+              <Field label="Unused days" name="year_end" error={act.error} wide hint={f.lapse_each_period ? `Each ${f.credit_method === "quarterly" ? "quarter" : "month"}'s days are credited on its first day and must be used by its last day.` : undefined}>
+                <Select
+                  value={f.lapse_each_period ? "period" : f.year_end}
+                  onChange={(v) => set(v === "period" ? { lapse_each_period: true, year_end: "lapse", credit_at_start: true } : { lapse_each_period: false, year_end: v })}
+                  options={[
+                    ...(f.credit_method === "monthly" || f.credit_method === "quarterly"
+                      ? [{ value: "period", label: `Unused days lapse at the end of each ${f.credit_method === "quarterly" ? "quarter" : "month"}` }]
+                      : []),
+                    ...opts(YEAR_END),
+                  ]}
+                />
+              </Field>
+              {(f.year_end === "carry_forward" || f.year_end === "carry_then_encash") && (
+                <Field label="Carry forward up to" name="carry_max" error={act.error} hint="Days; empty = all"><Num value={f.carry_max} onChange={(v) => set({ carry_max: v })} placeholder="All" /></Field>
+              )}
+              {(f.year_end === "encash" || f.year_end === "carry_then_encash") && (
+                <>
+                  <Field label="Encash up to" name="encash_max" error={act.error} hint="Days; empty = all"><Num value={f.encash_max} onChange={(v) => set({ encash_max: v })} placeholder="All" /></Field>
+                  <Field label="Each encashed day pays" name="encash_rate" error={act.error} hint="Times one day's pay, such as 2 for twice">
+                    <Num value={f.encash_rate} step={0.25} min={0.25} onChange={(v) => set({ encash_rate: v ?? 1 })} />
+                  </Field>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        <h3 className="set-head">Asking for it</h3>
+        <div className="grid2">
+          <Field label="Notice needed" name="min_notice_days" error={act.error} hint="Days before the leave starts"><Num value={f.min_notice_days} step={1} onChange={(v) => set({ min_notice_days: v ?? 0 })} /></Field>
+          <Field label="Most days in one request" name="max_consecutive_days" error={act.error} hint="Empty = no limit"><Num value={f.max_consecutive_days} step={1} min={1} onChange={(v) => set({ max_consecutive_days: v })} placeholder="No limit" /></Field>
+          <Field label="Can be asked for after the day, within" name="back_date_days" error={act.error} hint="Days; empty = not after the day">
+            <Num value={f.back_date_days} step={1} onChange={(v) => set({ back_date_days: v })} placeholder="Not allowed" />
+          </Field>
+          <Field label="Sandwich rule" name="sandwich" error={act.error} hint="When the rule is on in the policy">
+            <Check label="Off days between leave days count as this leave" value={f.sandwich} onChange={(v) => set({ sandwich: v })} />
+          </Field>
+        </div>
+
+        <h3 className="set-head">Who gets it</h3>
+        <div className="grid2">
+          <Field label="Employee types" name="employee_type_ids" error={act.error} hint="None chosen = all">
+            <MultiSelect value={f.employee_type_ids ?? []} onChange={(v) => set({ employee_type_ids: v })} options={types.options} placeholder="All employee types" />
+          </Field>
+          <Field label="Categories" name="category_ids" error={act.error} hint="None chosen = all">
+            <MultiSelect value={f.category_ids ?? []} onChange={(v) => set({ category_ids: v })} options={cats.options} placeholder="All categories" />
+          </Field>
+          <Field label="Probation" name="after_probation" error={act.error}><Check label="Only after probation ends" value={f.after_probation} onChange={(v) => set({ after_probation: v })} /></Field>
+        </div>
+        <ErrorBox error={act.error} fields={KEYS as string[]} />
+      </Modal>
+      <ReasonDialog
+        open={!!toggle}
+        title={toggle?.state === "active" ? `Deactivate ${toggle?.name}?` : `Activate ${toggle?.name}?`}
+        required={toggle?.state === "active"}
+        onClose={() => setToggle(null)}
+        onConfirm={flip}
+        error={act.error}
+        busy={act.busy}
+      >
+        {toggle?.state === "active" && <p className="muted" style={{ marginTop: 0 }}>No new requests or credits. Balances and approved leave stay.</p>}
+      </ReasonDialog>
+    </>
+  );
+}

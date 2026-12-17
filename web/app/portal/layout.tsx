@@ -13,7 +13,8 @@ const NAV = [
   { href: "/portal/attendance", label: "Attendance", icon: "calendar_month" },
   { href: "/portal/roster", label: "Roster", icon: "view_week" },
   { href: "/portal/requests", label: "Requests", icon: "assignment" },
-  { href: "/portal/holidays", label: "Holidays", icon: "beach_access" },
+  { href: "/portal/leave", label: "Leave", icon: "beach_access" },
+  { href: "/portal/holidays", label: "Holidays", icon: "event" },
   { href: "/portal/profile", label: "Profile", icon: "person" },
 ];
 

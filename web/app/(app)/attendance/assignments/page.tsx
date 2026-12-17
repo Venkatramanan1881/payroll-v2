@@ -4,6 +4,7 @@ import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Select, Table 
 import { api } from "@/lib/api";
 import { today, useAction, useApi } from "@/lib/hooks";
 import { useBranches, useList } from "@/lib/lookups";
+import { DateInput } from "@/components/DateTime";
 
 type Assignment = { id: string; policy_set_id: string; level: string; target_id: string; valid_from: string; valid_to: string | null; state: string };
 const LEVELS = [
@@ -68,7 +69,7 @@ function Assign({ sets, targets, onClose, onDone }: { sets: { value: string; lab
         <Field label="Policy set" name="policy_set_id" error={act.error}><Select value={f.policy_set_id} onChange={(v) => setF({ ...f, policy_set_id: v })} options={sets} placeholder="Choose…" /></Field>
         <Field label="Level" name="level" error={act.error}><Select value={f.level} onChange={(v) => setF({ ...f, level: v, target_id: "" })} options={LEVELS} /></Field>
         <Field label="Target" name="target_id" error={act.error}><Select value={f.target_id} onChange={(v) => setF({ ...f, target_id: v })} options={targets[f.level] ?? []} placeholder="Choose…" /></Field>
-        <Field label="From" name="valid_from" error={act.error}><input type="date" value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} /></Field>
+        <Field label="From" name="valid_from" error={act.error}><DateInput value={f.valid_from} onChange={(e) => setF({ ...f, valid_from: e.target.value })} /></Field>
         <Field label="Reason" name="reason" error={act.error} wide><textarea rows={2} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
       <ErrorBox error={act.error} fields={["policy_set_id", "level", "target_id", "valid_from", "reason"]} />
@@ -89,7 +90,7 @@ function End({ a, onClose, onDone }: { a: Assignment; onClose: () => void; onDon
   return (
     <Modal center open title="End assignment" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="danger" disabled={act.busy} onClick={save}>End</Button></>}>
       <div className="grid2">
-        <Field label="Last day" name="valid_to" error={act.error}><input type="date" value={f.valid_to} onChange={(e) => setF({ ...f, valid_to: e.target.value })} /></Field>
+        <Field label="Last day" name="valid_to" error={act.error}><DateInput value={f.valid_to} onChange={(e) => setF({ ...f, valid_to: e.target.value })} /></Field>
         <Field label="Reason" name="reason" error={act.error} wide><textarea rows={2} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
       </div>
       <ErrorBox error={act.error} fields={["valid_to", "reason"]} />

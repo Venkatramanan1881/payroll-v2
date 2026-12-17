@@ -1214,6 +1214,31 @@ async fn vendor_console_end_to_end() {
         .bind(org).bind(vendor_id).fetch_all(&w.pool).await.unwrap();
     assert_eq!(actions, ["org.create", "org.update", "org.suspend", "org.reactivate"]);
 
+    // Log in to an organisation: a 1-hour session as its first active admin, audited as the vendor.
+    let (s, _, _) = call(&w, Method::POST, &format!("/v1/vendor/organisations/{}/sign-in", w.org), Some(&w.admin), &[], None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED); // a client admin can't use it
+    let (s, _, b) = call(&w, Method::POST, &format!("/v1/vendor/organisations/{}/sign-in", Uuid::new_v4()), vendor, &[], None).await;
+    assert_eq!((s, b["code"].as_str()), (StatusCode::NOT_FOUND, Some("not_found")), "{b}");
+    let (s, _, b) = call(&w, Method::POST, &format!("/v1/vendor/organisations/{org}/sign-in"), vendor, &[], None).await;
+    assert_eq!((s, b["code"].as_str()), (StatusCode::CONFLICT, Some("no_admin")), "{b}"); // its admin is only invited
+    let (s, _, b) = call(&w, Method::POST, &format!("/v1/vendor/organisations/{}/sign-in", w.org), vendor, &[], None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["organisation"]["short_code"], w.org_code.as_str());
+    assert!(b["refresh_token"].is_string());
+    let support = b["access_token"].as_str().unwrap().to_string();
+    let (s, _, me) = call(&w, Method::GET, "/v1/me/access", Some(&support), &[], None).await;
+    assert_eq!((s, me["org"]["short_code"].clone()), (StatusCode::OK, json!(w.org_code.as_str())), "{me}");
+    let (s, _, _) = call(&w, Method::GET, "/v1/employees", Some(&support), &[], None).await;
+    assert_eq!(s, StatusCode::OK);
+    let minutes: f64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM s.expires_at - now()) / 60)::float8 FROM app.user_sessions s WHERE s.org_id = $1 ORDER BY s.issued_at DESC LIMIT 1")
+        .bind(w.org).fetch_one(&w.pool).await.unwrap();
+    assert!((55.0..=60.5).contains(&minutes), "session lasts {minutes} minutes");
+    let logged: Value = sqlx::query_scalar(
+        "SELECT new_values FROM app.audit_log WHERE org_id = $1 AND actor_kind = 'vendor' AND actor_id = $2 AND action = 'support.sign_in'")
+        .bind(w.org).bind(vendor_id).fetch_one(&w.pool).await.unwrap();
+    assert_eq!((logged["vendor_user"].as_str(), logged["minutes"].as_i64()), (Some(email.as_str()), Some(60)), "{logged}");
+
     // A disabled vendor user's token stops working.
     sqlx::query("UPDATE app.vendor_users SET state = 'disabled' WHERE id = $1").bind(vendor_id).execute(&w.pool).await.unwrap();
     let (s, _, _) = call(&w, Method::GET, "/v1/vendor/organisations", vendor, &[], None).await;

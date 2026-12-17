@@ -4,6 +4,7 @@ import { Button, ErrorBox, Field, fmtDate, Icon, mins, Pill, ReasonDialog, Selec
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
 import { addDays } from "../_shared";
+import { DateInput, TimeInput } from "@/components/DateTime";
 
 type Punch = { id: string; source: string; direction: string; local_time: string; counted: boolean; voided: boolean };
 type Emp = { id: string; employee_code: string; full_name: string };
@@ -27,7 +28,12 @@ const ACTIONS: Action[] = [
 
 type Ask =
   | { kind: "action"; a: Action }
-  | { kind: "punch"; p: Punch; to: "exclude" | "include" | "change_direction" | "void" };
+  | { kind: "punch"; p: Punch; to: "exclude" | "include" | "change_direction" | "void" }
+  // A new time for a punch: a manual punch at the new time replaces it (a device punch is excluded, a manual one voided).
+  | { kind: "time"; p: Punch; time: string };
+
+/** Minutes between two local times "YYYY-MM-DDTHH:MM…". */
+const gap = (a: string, b: string) => Math.round((new Date(b.slice(0, 16)).getTime() - new Date(a.slice(0, 16)).getTime()) / 60000);
 
 /**
  * Attendance log for one employee-day as a side panel: worked and break time on top, the punches of the day before,
@@ -45,6 +51,8 @@ export function AttendanceLog({ employee, date, onClose, onChanged }: { employee
   // Inline "New Punch" row under the day's punches.
   const [adding, setAdding] = useState<{ dir: string; time: string; date: string } | null>(null);
   const [note, setNote] = useState("");
+  // Bumped when a time edit is cancelled, so the inputs go back to the saved times.
+  const [ver, setVer] = useState(0);
   const d = day.data;
   const can = !!d?.can?.correct;
   // Placeholders until both calls answer, so nothing pops in on its own.
@@ -71,6 +79,17 @@ export function AttendanceLog({ employee, date, onClose, onChanged }: { employee
     if (ask.kind === "action") {
       const fields = ask.a.input === "hours" ? { net_minutes: Math.round(Number(extra.hours) * 60) } : ask.a.input === "penalty" ? { deduction_days: Number(extra.penalty) } : ask.a.fields;
       act.run(() => api(`/attendance/employees/${employee.id}/days/${date}/overrides`, { body: { fields, reason } })).then(done(`${ask.a.label} saved.`));
+    } else if (ask.kind === "time") {
+      const { p, time } = ask;
+      const t = `${time}:00`;
+      act.run(async () => {
+        await api("/attendance/manual-attendance", {
+          body: { branch_id: d.branch.id, work_date: date, reason, entries: [{ employee_id: employee.id, in_time: p.direction === "in" ? t : null, out_time: p.direction === "out" ? t : null }] },
+        });
+        if (p.source === "manual") await api(`/attendance/manual-punches/${p.id}/void`, { body: { reason } });
+        else if (p.counted) await api(`/attendance/punches/${p.id}/adjudications`, { body: { kind: "exclude", reason, new_work_date: null, new_direction: null } });
+        return true;
+      }).then(done("Punch time changed."));
     } else if (ask.kind === "punch") {
       const { p, to } = ask;
       const call = to === "void"
@@ -91,6 +110,7 @@ export function AttendanceLog({ employee, date, onClose, onChanged }: { employee
   const items = (punches.data?.items ?? []).filter((p) => !p.voided).sort((a, b) => a.local_time.localeCompare(b.local_time));
   const title =
     ask?.kind === "action" ? ask.a.label
+      : ask?.kind === "time" ? `Change ${ask.p.direction === "in" ? "In" : "Out"} ${clock(ask.p.local_time)} to ${clock(`0000-00-00T${ask.time}`)}`
       : ask?.kind === "punch" ? { exclude: "Exclude punch", include: "Count punch again", change_direction: `Change to ${ask.p.direction === "in" ? "Out" : "In"}`, void: "Remove manual punch" }[ask.to]
           : "";
 
@@ -140,10 +160,24 @@ export function AttendanceLog({ employee, date, onClose, onChanged }: { employee
                     {here && d && <Pill value={d.status} />}
                   </div>
                   {ps.length === 0 && <div className="muted small log-none">No punches</div>}
-                  {ps.map((p) => (
-                    <div key={p.id} className={`log-punch ${p.direction}${p.counted ? "" : " off"}`}>
+                  {ps.map((p, idx) => {
+                    // Break: from a counted Out to the next counted In.
+                    const prev = ps.slice(0, idx).filter((x) => x.counted).pop();
+                    const brk = p.counted && p.direction === "in" && prev?.direction === "out" ? gap(prev.local_time, p.local_time) : 0;
+                    const editable = here && can && p.counted;
+                    return (
+                    <div key={p.id}>
+                    {brk > 0 && <div className="log-break">Break Time : {mins(brk)}</div>}
+                    <div className={`log-punch ${p.direction}${p.counted ? "" : " off"}`}>
                       <span className="log-dir"><Icon name={p.direction === "in" ? "login" : "logout"} />{p.direction === "in" ? "In" : "Out"}</span>
-                      <span className="log-time" title={p.counted ? p.source : "Excluded"}>{clock(p.local_time)}</span>
+                      {editable ? (
+                        <TimeInput key={`${p.id}-${ver}`} className="log-time" aria-label={`${p.direction} time`} title={p.source}
+                          defaultValue={p.local_time.slice(11, 16)}
+                          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                          onBlur={(e) => { const v = e.target.value; if (v && v !== p.local_time.slice(11, 16)) setAsk({ kind: "time", p, time: v }); }} />
+                      ) : (
+                        <span className="log-time" title={p.counted ? p.source : "Excluded"}>{clock(p.local_time)}</span>
+                      )}
                       {here && can && (
                         <div className="menu-wrap">
                           <button className="btn icon" aria-label="Punch actions" onClick={() => setMenu(menu === p.id ? null : p.id)}><Icon name="more_horiz" /></button>
@@ -157,13 +191,15 @@ export function AttendanceLog({ employee, date, onClose, onChanged }: { employee
                         </div>
                       )}
                     </div>
-                  ))}
+                    </div>
+                    );
+                  })}
                   {here && can && d?.branch?.id && (adding ? (
                     <div className="log-new">
                       <b className="small">New Punch · <button type="button" className="btn link" title="Switch In / Out" onClick={() => setAdding({ ...adding, dir: adding.dir === "in" ? "out" : "in" })}>{adding.dir === "in" ? "In" : "Out"}</button></b>
                       <div className="log-new-row">
-                        <input type="time" aria-label="Punch time" value={adding.time} onChange={(e) => setAdding({ ...adding, time: e.target.value })} />
-                        <input type="date" aria-label="Work date" value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })} />
+                        <TimeInput aria-label="Punch time" value={adding.time} onChange={(e) => setAdding({ ...adding, time: e.target.value })} />
+                        <DateInput aria-label="Work date" value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })} />
                         <button className="btn icon ok" aria-label="Save punch" disabled={act.busy} onClick={addPunch}><Icon name="check" /></button>
                         <button className="btn icon no" aria-label="Cancel" onClick={() => setAdding(null)}><Icon name="close" /></button>
                       </div>
@@ -190,7 +226,7 @@ export function AttendanceLog({ employee, date, onClose, onChanged }: { employee
         </div>
       </aside>
 
-      <ReasonDialog open={!!ask} title={title} busy={act.busy} error={act.error} onClose={() => setAsk(null)} onConfirm={confirm}>
+      <ReasonDialog open={!!ask} title={title} busy={act.busy} error={act.error} onClose={() => { if (ask?.kind === "time") setVer((v) => v + 1); setAsk(null); }} onConfirm={confirm}>
         {ask?.kind === "action" && ask.a.input === "hours" && (
           <Field label="Working hours for the day" name="fields.net_minutes" error={act.error}>
             <input type="number" min={0} max={24} step={0.25} value={extra.hours} onChange={(e) => setExtra({ ...extra, hours: e.target.value })} />

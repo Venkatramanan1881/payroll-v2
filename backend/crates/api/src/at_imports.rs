@@ -4,7 +4,7 @@
 
 use crate::auth::{read_step, step_token};
 use crate::ctx::Ctx;
-use crate::device_report;
+use crate::{import_conflicts, punch_formats};
 use crate::employees::{allowed, em_settings, today, Access};
 use crate::error::{parse, ApiResult, Body};
 use crate::imports::{data_rows, read_sheet, too_large, unreadable, xlsx, xlsx_response, ERRORS_LINK_SECONDS, MAX_BYTES, MAX_ROWS, STALE_MINUTES};
@@ -23,8 +23,11 @@ use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-const PUNCH_COLS: [&str; 8] = ["external_id", "punch_time", "employee_code", "enrolment_id", "device_serial", "direction", "latitude", "longitude"];
+const PUNCH_COLS: [&str; 9] = [
+    "external_id", "punch_time", "employee_code", "enrolment_id", "device_serial", "direction", "latitude", "longitude", "branch",
+];
 const ROSTER_COLS: [&str; 4] = ["employee_code", "work_date", "shift_code", "weekly_off"];
+const MAX_PUNCH_ROWS: usize = 50_000;
 const PUNCH_IMPORT: &str = "attendance.punch.import";
 const ROSTER_MANAGE: &str = "attendance.roster.manage";
 
@@ -85,20 +88,39 @@ fn columns(head: &[String], kind: Kind) -> Result<HashMap<&'static str, usize>, 
 
 // ---------- upload (P10, R6) ----------
 
-async fn file_field(mut form: Multipart) -> ApiResult<axum::body::Bytes> {
+async fn file_field(form: Multipart) -> ApiResult<axum::body::Bytes> {
+    Ok(upload_fields(form).await?.0)
+}
+
+/// The file, and the optional `decisions` field: JSON "code|YYYY-MM-DD" → merge / replace / skip.
+async fn upload_fields(mut form: Multipart) -> ApiResult<(axum::body::Bytes, Option<HashMap<String, String>>)> {
+    let (mut file, mut decisions) = (None, None);
     while let Some(field) = form.next_field().await.map_err(|_| unreadable("The upload could not be read"))? {
-        if field.name() == Some("file") {
-            return Ok(field.bytes().await.map_err(|e| match e.status() {
-                StatusCode::PAYLOAD_TOO_LARGE => too_large("The file is over 5 MB"),
-                _ => unreadable("The upload could not be read"),
-            })?);
+        match field.name() {
+            Some("file") => {
+                file = Some(field.bytes().await.map_err(|e| match e.status() {
+                    StatusCode::PAYLOAD_TOO_LARGE => too_large("The file is over 5 MB"),
+                    _ => unreadable("The upload could not be read"),
+                })?)
+            }
+            Some("decisions") => {
+                let text = field.text().await.map_err(|_| unreadable("The upload could not be read"))?;
+                let m: HashMap<String, String> = serde_json::from_str(&text)
+                    .map_err(|_| AppError::validation(vec![FieldError::new("decisions", "invalid_value", "JSON: \"code|date\": merge, replace or skip")]))?;
+                if let Some((k, _)) = m.iter().find(|(_, v)| !import_conflicts::CHOICES.contains(&v.as_str())) {
+                    return Err(AppError::validation(vec![FieldError::new(&format!("decisions.{k}"), "invalid_value", "merge, replace or skip")]).into());
+                }
+                decisions = Some(m);
+            }
+            _ => {}
         }
     }
-    Err(AppError::validation(vec![FieldError::new("file", "required", "Attach the file")]).into())
+    let file = file.ok_or_else(|| AppError::validation(vec![FieldError::new("file", "required", "Attach the file")]))?;
+    Ok((file, decisions))
 }
 
 // shortcut: files are kept on local disk under FILE_DIR like the employee imports (TSD §11 Cloud Storage at deployment).
-async fn store(state: AppState, mut ctx: Ctx, headers: &HeaderMap, kind: Kind, bytes: &[u8], route: &str) -> ApiResult<Response> {
+async fn store(state: AppState, mut ctx: Ctx, headers: &HeaderMap, kind: Kind, bytes: &[u8], route: &str, source: Option<Value>) -> ApiResult<Response> {
     ctx.scope(kind.permission())?;
     if bytes.len() > MAX_BYTES {
         return Err(too_large("The file is over 5 MB").into());
@@ -111,18 +133,18 @@ async fn store(state: AppState, mut ctx: Ctx, headers: &HeaderMap, kind: Kind, b
     let rows = read_sheet(bytes)?;
     columns(rows.first().ok_or_else(|| unreadable("The file is empty"))?, kind)?;
     let total = data_rows(&rows).len();
-    if total > MAX_ROWS {
-        return Err(too_large("The file has more than 5,000 rows").into());
+    // A month of punches for a few hundred people runs past the 5,000 rows other imports allow.
+    let max = if kind == Kind::Punch { MAX_PUNCH_ROWS } else { MAX_ROWS };
+    if total > max {
+        return Err(too_large(if kind == Kind::Punch { "The file has more than 50,000 punches" } else { "The file has more than 5,000 rows" }).into());
     }
+    // The file itself is not kept: its rows are read from memory below and only what they hold is saved (punches,
+    // roster days, the outcome of each row). file_ref stays NULL.
     let id = Uuid::new_v4();
-    let ext = if bytes.starts_with(b"PK") { "xlsx" } else { "csv" };
-    let file_ref = format!("{}/attendance-imports/{}/{id}.{ext}", ctx.org_id, Utc::now().format("%Y-%m"));
-    let path = state.files_dir.join(&file_ref);
-    tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(|_| AppError::internal())?;
-    tokio::fs::write(&path, bytes).await.map_err(|_| AppError::internal())?;
+    let file_ref: Option<String> = None;
     sqlx::query(
-        "INSERT INTO app.attendance_imports (id, org_id, kind, file_ref, file_checksum, uploaded_by, total_rows)
-         VALUES ($1, $2, $3::app.attendance_import_kind, $4, $5, $6, $7)",
+        "INSERT INTO app.attendance_imports (id, org_id, kind, file_ref, file_checksum, uploaded_by, total_rows, source)
+         VALUES ($1, $2, $3::app.attendance_import_kind, $4, $5, $6, $7, $8)",
     )
     .bind(id)
     .bind(ctx.org_id)
@@ -131,36 +153,59 @@ async fn store(state: AppState, mut ctx: Ctx, headers: &HeaderMap, kind: Kind, b
     .bind(&checksum)
     .bind(ctx.user_id)
     .bind(total as i32)
+    .bind(&source)
     .execute(&mut *ctx.tx)
     .await?;
     ctx.audit(kind.permission(), "attendance_import", id, None, Some(json!({ "kind": kind.name(), "checksum": checksum, "total_rows": total })), None).await?;
-    let body = json!({ "import_id": id, "state": "uploaded" });
+    let body = json!({ "import_id": id, "state": "uploaded", "source": source });
     ctx.idempotency_finish(headers, 202, &body).await?;
     let org = ctx.org_id;
     ctx.commit().await?;
     // shortcut: processed in this server process right after upload; once Cloud Tasks is set up it should call J-AT6 instead.
+    let data = bytes.to_vec();
     tokio::spawn(async move {
-        if let Err(e) = process(&state, org, id).await {
+        if let Err(e) = process_bytes(&state, org, id, Some(data)).await {
             tracing::error!(import = %id, error = ?e.0, "attendance import failed to run");
         }
     });
     Ok((StatusCode::ACCEPTED, Json(body)).into_response())
 }
 
+/// Any attendance export is accepted: its layout is recognised (see `punch_formats`) and read into punch rows here;
+/// the app's own template is imported as it is. Then it is checked against what is already recorded (see
+/// `import_conflicts`): when days clash and the upload carries no `decisions` for them, nothing is imported and the
+/// answer is `{"state": "needs_decision", "conflicts": [...]}` for the uploader to choose, then upload again with
+/// their choices.
 pub async fn punch_upload(State(state): State<AppState>, mut ctx: Ctx, headers: HeaderMap, form: Multipart) -> ApiResult<Response> {
-    let bytes = file_field(form).await?;
-    if bytes.len() <= MAX_BYTES {
-        // A biometric device's "Total Punches Report" is read as it is and turned into punch rows here.
-        let rows = read_sheet(&bytes)?;
-        if device_report::is_device_report(&rows) {
-            ctx.scope(PUNCH_IMPORT)?;
-            let offset = local_offset(&mut ctx).await?;
-            let c = device_report::to_punch_csv(&rows, &offset)?;
-            tracing::info!(punches = c.punches, employees = c.employees, "device punch report converted");
-            return store(state, ctx, &headers, Kind::Punch, &c.csv, "POST /v1/attendance/punch-imports").await;
-        }
+    let (bytes, decisions) = upload_fields(form).await?;
+    if bytes.len() > MAX_BYTES {
+        return Err(too_large("The file is over 5 MB").into());
     }
-    store(state, ctx, &headers, Kind::Punch, &bytes, "POST /v1/attendance/punch-imports").await
+    ctx.scope(PUNCH_IMPORT)?;
+    let rows = read_sheet(&bytes)?;
+    let offset = local_offset(&mut ctx).await?;
+    let branches: Vec<(String, String)> = sqlx::query_as("SELECT short_code, name FROM app.branches WHERE state = 'active'")
+        .fetch_all(&mut *ctx.tx)
+        .await?;
+    let (rows, mut source) = match punch_formats::detect(&rows, &offset, &branches)? {
+        Some(d) => {
+            tracing::info!(source = %d.source, "attendance file converted");
+            (read_sheet(&d.csv)?, d.source)
+        }
+        None => (rows, json!({ "format": "template", "label": punch_formats::label("template") })),
+    };
+    let zone: String = sqlx::query_scalar("SELECT time_zone FROM app.branches GROUP BY time_zone ORDER BY count(*) DESC LIMIT 1")
+        .fetch_optional(&mut *ctx.tx)
+        .await?
+        .unwrap_or_else(|| "Asia/Kolkata".into());
+    let plan = import_conflicts::plan(&mut ctx, &rows, &zone, decisions.as_ref()).await?;
+    source["check"] = plan.summary.clone();
+    if !plan.conflicts.is_empty() {
+        ctx.commit().await?;
+        return Ok(Json(json!({ "state": "needs_decision", "source": source, "conflicts": plan.conflicts })).into_response());
+    }
+    import_conflicts::clear_days(&mut ctx, &zone, &plan.replace).await?;
+    store(state, ctx, &headers, Kind::Punch, &plan.csv, "POST /v1/attendance/punch-imports", Some(source)).await
 }
 
 /// The UTC offset device times are in: that of the time zone most of the organisation's branches use.
@@ -204,12 +249,12 @@ pub async fn punch_json(State(state): State<AppState>, ctx: Ctx, headers: Header
         w.write_record(PUNCH_COLS.map(cell)).map_err(|_| AppError::internal())?;
     }
     let bytes = w.into_inner().map_err(|_| AppError::internal())?;
-    store(state, ctx, &headers, Kind::Punch, &bytes, "POST /v1/attendance/punch-imports/json").await
+    store(state, ctx, &headers, Kind::Punch, &bytes, "POST /v1/attendance/punch-imports/json", Some(json!({ "format": "api", "label": "API (JSON)" }))).await
 }
 
 pub async fn roster_upload(State(state): State<AppState>, ctx: Ctx, headers: HeaderMap, form: Multipart) -> ApiResult<Response> {
     let bytes = file_field(form).await?;
-    store(state, ctx, &headers, Kind::Roster, &bytes, "POST /v1/attendance/roster-imports").await
+    store(state, ctx, &headers, Kind::Roster, &bytes, "POST /v1/attendance/roster-imports", None).await
 }
 
 pub async fn roster_template(ctx: Ctx) -> ApiResult<Response> {
@@ -228,7 +273,7 @@ pub async fn roster_template(ctx: Ctx) -> ApiResult<Response> {
 const IMPORT: &str = "SELECT jsonb_build_object('id', i.id, 'kind', i.kind, 'state', i.state, 'total_rows', i.total_rows,
         'applied_count', i.applied_count, 'error_count', i.error_count,
         'skipped_count', (SELECT count(*) FROM app.attendance_import_rows r WHERE r.import_id = i.id AND r.outcome = 'skipped'),
-        'failure_reason', i.failure_reason, 'uploaded_by', i.uploaded_by, 'created_at', i.created_at, 'completed_at', i.completed_at)
+        'failure_reason', i.failure_reason, 'source', i.source, 'uploaded_by', i.uploaded_by, 'created_at', i.created_at, 'completed_at', i.completed_at)
     FROM app.attendance_imports i WHERE i.kind = $1::app.attendance_import_kind";
 
 async fn one(mut ctx: Ctx, kind: Kind, id: Uuid) -> ApiResult<Json<Value>> {
@@ -347,6 +392,13 @@ fn row_err(emp: Option<Uuid>, field: &str, code: &str, message: &str) -> RowErr 
 /// its last run went quiet, and rows already recorded are not redone. The same file uploaded again skips
 /// rows already applied (AC-AT-02.3); for punches a repeated external_id is ignored too (AC-AT-17.2).
 pub async fn process(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Value> {
+    process_bytes(state, org, id, None).await
+}
+
+/// `data`: the uploaded file, straight from the upload. Without it (a job re-running an import that went quiet)
+/// only an older import whose file was kept on disk can still run; others fail and are uploaded again (rows
+/// already applied are skipped then).
+async fn process_bytes(state: &AppState, org: Uuid, id: Uuid, data: Option<Vec<u8>>) -> ApiResult<Value> {
     let mut tx = db::begin_tenant(&state.pool, org, None).await?;
     let claimed = sqlx::query(
         "UPDATE app.attendance_imports SET state = 'validating'
@@ -368,11 +420,12 @@ pub async fn process(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Value> 
     tx.commit().await?;
     let kind = if claimed.get::<String, _>("kind") == "punch" { Kind::Punch } else { Kind::Roster };
     let (file_ref, checksum, uploader): (Option<String>, String, Uuid) = (claimed.get("file_ref"), claimed.get("file_checksum"), claimed.get("uploaded_by"));
-    let Some(Ok(bytes)) = (match &file_ref {
-        Some(f) => Some(tokio::fs::read(state.files_dir.join(f)).await),
-        None => None,
+    let Some(Ok(bytes)) = (match (data, &file_ref) {
+        (Some(d), _) => Some(Ok(d)),
+        (None, Some(f)) => Some(tokio::fs::read(state.files_dir.join(f)).await),
+        (None, None) => None,
     }) else {
-        return fail(state, org, id, "file_unreadable: the uploaded file is no longer available").await;
+        return fail(state, org, id, "file_unreadable: the import stopped before it finished and the file is not kept; upload it again").await;
     };
     let rows = match read_sheet(&bytes) {
         Ok(r) if !r.is_empty() => r,
@@ -531,6 +584,7 @@ struct Seen {
     by_code: HashMap<String, Option<Uuid>>,
     allowed: HashMap<Uuid, bool>,
     import_on: HashMap<(Uuid, NaiveDate), bool>,
+    branches: HashMap<String, Option<Uuid>>,
 }
 
 /// A punch row that passed every check, ready to write.
@@ -704,9 +758,27 @@ async fn punch_check(c: &mut Ctx, em: &EmSettings, row: &Cells, seen: &mut Seen)
     if !in_scope {
         return Ok(Err(row_err(None, "employee_code", "not_found", "No such employee in your scope")));
     }
-    let Some((_, master, _, work_date)) = crate::punches::placement(&mut c.tx, emp, at).await? else {
+    let Some((_, mut master, _, work_date)) = crate::punches::placement(&mut c.tx, emp, at).await? else {
         return Ok(Err(row_err(Some(emp), "punch_time", "outside_employment", "There is no employment on that date")));
     };
+    // The branch the punch was made at (e.g. the outlet in a device report); blank = the employee's master branch.
+    if let Some(code) = get(row, "branch") {
+        let b = match seen.branches.get(&code.to_lowercase()) {
+            Some(b) => *b,
+            None => {
+                let b: Option<Uuid> = sqlx::query_scalar("SELECT id FROM app.branches WHERE lower(short_code) = lower($1) AND state = 'active'")
+                    .bind(code)
+                    .fetch_optional(&mut *c.tx)
+                    .await?;
+                seen.branches.insert(code.to_lowercase(), b);
+                b
+            }
+        };
+        match b {
+            Some(b) => master = b,
+            None => return Ok(Err(row_err(Some(emp), "branch", "not_found", "No active branch with this short code"))),
+        }
+    }
     let import_on = match seen.import_on.get(&(emp, work_date)) {
         Some(on) => *on,
         None => {

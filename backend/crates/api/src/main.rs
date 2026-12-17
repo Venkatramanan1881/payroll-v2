@@ -57,6 +57,31 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         });
+        // The attendance jobs too: the nightly sweep once a day after 00:30 India time (checked hourly)
+        // (set DEV_NIGHTLY_ON_START=1 to also run it when the server starts).
+        let s = state.clone();
+        tokio::spawn(async move {
+            let half_past = chrono::NaiveTime::from_hms_opt(0, 30, 0).unwrap();
+            // The last night already run: today's if it is past 00:30 now, else yesterday's.
+            let now = chrono::Utc::now() + chrono::Duration::minutes(330);
+            let passed = if now.time() >= half_past { now.date_naive() } else { now.date_naive() - chrono::Duration::days(1) };
+            let mut last_night = if std::env::var("DEV_NIGHTLY_ON_START").is_ok_and(|v| v == "1") { None } else { Some(passed) };
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                tick.tick().await;
+                let india = chrono::Utc::now() + chrono::Duration::minutes(330);
+                let nightly = last_night != Some(india.date_naive()) && india.time() >= half_past;
+                match api::jobs::dev_attendance_jobs(&s, nightly).await {
+                    Ok(r) => {
+                        if nightly {
+                            last_night = Some(india.date_naive());
+                        }
+                        tracing::info!(nightly, result = %r, "attendance jobs ran");
+                    }
+                    Err(e) => tracing::warn!(error = ?e, "attendance jobs failed"),
+                }
+            }
+        });
     }
     let mut app = api::router(state);
     // Dev only: a page to call every route by hand at /dev/api. Never set this on a deployed server.

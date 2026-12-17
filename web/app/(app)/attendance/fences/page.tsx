@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Pill, Select, Table, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Pill, Select, Table, TabTools, useDraft } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
 import { useBranches } from "@/lib/lookups";
@@ -10,6 +10,8 @@ type Fence = { id: string; branch_id: string; name: string; state: string; versi
 export default function Fences() {
   const branches = useBranches();
   const [branch, setBranch] = useState("");
+  // Filters apply on Submit.
+  const dr = useDraft(branch, setBranch);
   const list = useApi<{ items: Fence[] }>(branch ? `/attendance/branches/${branch}/fences` : null);
   const act = useAction();
   const [edit, setEdit] = useState<Partial<Fence> | null>(null);
@@ -21,7 +23,8 @@ export default function Fences() {
         {branch && <Button kind="main" icon="add" onClick={() => setEdit({ name: "", radius_m: 200 })}>New fence</Button>}
       </PageHead>
       <TabTools>
-        <Field label="Branch"><Select value={branch} onChange={setBranch} options={branches.options} placeholder="Choose…" /></Field>
+        <Field label="Branch"><Select value={dr.draft} onChange={dr.setDraft} options={branches.options} placeholder="Choose…" /></Field>
+        {dr.submit}
       </TabTools>
       <ErrorBox error={list.error ?? act.error} />
       {branch ? (

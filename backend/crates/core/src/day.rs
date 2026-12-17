@@ -55,6 +55,52 @@ pub struct Overlays {
     /// EC-14 prior approval to leave early; EA-01 "punch time only when approved".
     pub early_exit_approved: bool,
     pub early_arrival_approved: bool,
+    /// The branch was closed ("Shop closed") at this local time and the employee is not exempt: an open check-in is
+    /// closed then, and punches after it don't count.
+    pub shop_closed_at: Option<NaiveDateTime>,
+}
+
+/// Late and early marks and counted minutes earlier in the counter period (LA-18 / EC-17), for the period
+/// penalties (LA-06–11, EC-05–10). Days before `date` only; the caller reads them from stored results.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PeriodCounts {
+    pub late_marks: u32,
+    pub early_marks: u32,
+    pub late_minutes: i64,
+    pub early_minutes: i64,
+}
+
+/// Where the counter period containing `date` starts.
+// shortcut: "payroll period" is the calendar month until payroll periods exist (S9).
+pub fn period_start(date: NaiveDate, reset: CounterReset) -> NaiveDate {
+    use chrono::Datelike;
+    let (y, m) = (date.year(), date.month());
+    let month = match reset {
+        CounterReset::CalendarMonth | CounterReset::PayrollPeriod => m,
+        CounterReset::Quarter => (m - 1) / 3 * 3 + 1,
+        CounterReset::Year => 1,
+    };
+    NaiveDate::from_ymd_opt(y, month, 1).expect("first of the month")
+}
+
+/// How many of the marks numbered before+1 ..= before+today fall on a penalty: after `free` marks, every `every`th.
+pub fn count_penalties(before: u32, today: u32, free: u32, every: u32) -> u32 {
+    if every == 0 {
+        return 0;
+    }
+    (before + 1..=before + today).filter(|n| *n > free && (n - free) % every == 0).count() as u32
+}
+
+/// Minutes-based penalty for today's minutes on top of `before` in the period: (minutes to deduct, days to cut).
+pub fn minutes_penalty(before: i64, today: i64, threshold: u32, rule: MinutesRule, per: Option<u32>) -> (i64, f64) {
+    let (b, a) = ((before - threshold as i64).max(0), (before + today - threshold as i64).max(0));
+    let units = |y: u32| if y == 0 { 0 } else { a / y as i64 - b / y as i64 };
+    match (rule, per) {
+        (MinutesRule::DeductExcess, _) => (a - b, 0.0),
+        (MinutesRule::HalfDayPer, Some(y)) => (0, 0.5 * units(y) as f64),
+        (MinutesRule::FullDayPer, Some(y)) => (0, units(y) as f64),
+        _ => (0, 0.0),
+    }
 }
 
 /// Everything known about the day.
@@ -78,6 +124,8 @@ pub struct DayInput<'a> {
     pub past_cutoff: bool,
     /// The day the calculation runs, for "Absent – pending" (UA-01).
     pub today: NaiveDate,
+    /// Marks and minutes earlier in the counter period, for the period penalties.
+    pub period: PeriodCounts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -128,6 +176,11 @@ pub struct DayOutcome {
     pub costed: Vec<(Option<Uuid>, i64)>,
     /// The explanation: (setting, what it did) in the order applied (BR-08).
     pub rules: Vec<(&'static str, String)>,
+    /// Late and early minutes that count toward the period's minutes penalty (not waived, made up or hours-based).
+    pub late_penalty_minutes: i64,
+    pub early_penalty_minutes: i64,
+    /// Days cut by a period penalty (every Nth mark, minutes over the limit); already in `deduction_days`.
+    pub penalty_days: f64,
 }
 
 pub const MISSED_PUNCH: &str = "missed_punch";
@@ -138,6 +191,7 @@ pub const AUTO_CHECK_OUT: &str = "auto_check_out";
 pub const FLAGGED_PUNCH: &str = "flagged_punch";
 pub const EXCESS_BREAK: &str = "excess_break";
 pub const BREAK_OUTSIDE_WINDOW: &str = "break_outside_window";
+/// Retired: "Suggest" now preselects a permission in the daily review instead of flagging the day.
 pub const PERMISSION_SUGGESTED: &str = "permission_suggested";
 pub const HELD_CHECK_IN: &str = "held_check_in";
 pub const UNAPPROVED_EXIT: &str = "unapproved_exit";
@@ -147,6 +201,16 @@ pub const PROPORTIONAL: &str = "proportional_pay";
 pub const OVERLAP: &str = "window_overlap";
 pub const SHIFT_NOT_DETECTED: &str = "shift_not_detected";
 pub const NO_ROSTER: &str = "no_roster";
+/// Checked in earlier than EA-02 allows (60 minutes by default): only those minutes count; manager and HR are told.
+pub const EARLY_ARRIVAL_OVER: &str = "early_arrival_over";
+/// Checked out when the branch was closed ("Shop closed").
+pub const SHOP_CLOSED: &str = "shop_closed";
+/// Punched after the branch was closed: kept, flagged, and not counted.
+pub const AFTER_SHOP_CLOSED: &str = "after_shop_closed";
+/// A period penalty of a fixed amount fell on this day; payroll takes the amount.
+pub const FIXED_PENALTY: &str = "fixed_penalty";
+/// Punched on a day of approved full-day leave (LV-01 "flag for leave cancellation").
+pub const PUNCHED_ON_LEAVE: &str = "punched_on_leave";
 
 fn mins(a: NaiveDateTime, b: NaiveDateTime) -> i64 {
     (b - a).num_minutes()
@@ -155,6 +219,15 @@ fn mins(a: NaiveDateTime, b: NaiveDateTime) -> i64 {
 /// Minutes from `start` forward to `x`, past midnight when needed.
 fn after(start: NaiveTime, x: NaiveTime) -> i64 {
     (x - start).num_minutes().rem_euclid(24 * 60)
+}
+
+/// Two shifts on days next to each other must be at least this far apart (a platform rule, not a setting).
+pub const MIN_SHIFT_GAP_MINUTES: i64 = 5;
+
+/// When shift `a` on `da` and shift `b` on the later date `db` are under 5 minutes apart: (a's end, b's start).
+pub fn too_close(da: NaiveDate, a: &ShiftTimes, db: NaiveDate, b: &ShiftTimes) -> Option<(NaiveDateTime, NaiveDateTime)> {
+    let (end, start) = (bounds(da, a).1, bounds(db, b).0);
+    (mins(end, start) < MIN_SHIFT_GAP_MINUTES).then_some((end, start))
 }
 
 /// The shift's start and end on attendance date `date` (SH-06: a night shift dated by its end starts the day before).
@@ -384,7 +457,15 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     if d.punches.iter().any(|p| p.flagged) {
         flags.push(FLAGGED_PUNCH);
     }
-    let (mut sessions, open, unpaired) = read(&d.punches, s, &mut flags, &mut rules);
+    // Shop closed: punches from the closing time on (a fingerprint after closing) are kept but not counted.
+    let counted: Vec<Punch> = match d.overlays.shop_closed_at {
+        Some(c) => d.punches.iter().filter(|p| p.at < c).cloned().collect(),
+        None => d.punches.clone(),
+    };
+    if counted.len() < d.punches.len() {
+        flags.push(AFTER_SHOP_CLOSED);
+    }
+    let (mut sessions, open, unpaired) = read(&counted, s, &mut flags, &mut rules);
     let span = d.shift.map(|sh| bounds(d.date, sh));
 
     // MP-05 / MP-01 / MP-02 / MP-03: a missing punch (BR-09: never an early check-out).
@@ -407,11 +488,18 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
             (AutoCheckOut::FixedTime, _, Some((st, _))) => s.auto_check_out_time.map(|t| in_shift(st, t)),
             _ => None,
         };
-        match (&open, close_at) {
+        // Shop closed comes before auto check-out: the open check-in ends at the closing time.
+        let shop = d.overlays.shop_closed_at.filter(|c| open.as_ref().is_some_and(|i| *c > i.at));
+        match (&open, shop.or(close_at)) {
             (Some(i), Some(e)) if e > i.at => {
                 sessions.push(Session { start: i.at, end: e, minutes: mins(i.at, e), branch: i.branch });
                 flags.push(AUTO_CHECK_OUT);
-                rules.push(("MP-05", format!("closed at {}", e.time())));
+                if shop.is_some() {
+                    flags.push(SHOP_CLOSED);
+                    rules.push(("SHOP", format!("checked out when the shop closed at {}", e.time())));
+                } else {
+                    rules.push(("MP-05", format!("closed at {}", e.time())));
+                }
             }
             _ => {
                 flags.push(MISSED_PUNCH);
@@ -422,9 +510,14 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     }
     let auto_closed = flags.contains(&AUTO_CHECK_OUT);
 
-    // EA-01/02: work before the shift start counts from the start (or up to EA-02 earlier).
+    // EA-01/02: work before the shift start counts from the start (or up to EA-02 earlier). Earlier than EA-02 is
+    // flagged whatever EA-01 says (a festival day's 2-hour early call), so the manager and HR hear of it.
     if let (Some((st, _)), Some(first)) = (span, sessions.first_mut()) {
         if matches!(d.shift.map(|x| x.kind), Some(ShiftKind::Fixed | ShiftKind::Split)) && first.start < st {
+            if first.start < st - Duration::minutes(s.early_arrival_max_minutes as i64) {
+                flags.push(EARLY_ARRIVAL_OVER);
+                rules.push(("EA-02", format!("{} min early", mins(first.start, st))));
+            }
             let from = match s.early_arrival_from {
                 EarlyArrivalFrom::PunchTime => st - Duration::minutes(s.early_arrival_max_minutes as i64),
                 EarlyArrivalFrom::PunchTimeIfApproved if d.overlays.early_arrival_approved => st - Duration::minutes(s.early_arrival_max_minutes as i64),
@@ -432,6 +525,29 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
             };
             first.start = first.start.max(from).min(first.end);
             first.minutes = mins(first.start, first.end);
+        }
+    }
+
+    // FX-01 strict: on a flexible shift only time inside the earliest-to-latest band counts.
+    let flex_shift = d.shift.filter(|x| matches!(x.kind, ShiftKind::Flexible | ShiftKind::FlexibleCore));
+    if let (Some(sh), Some((st, _)), FlexibleMode::Strict) = (flex_shift, span, s.flexible_mode) {
+        if let (Some(e), Some(l)) = (sh.flex_earliest, sh.flex_latest) {
+            let mut a = st.date().and_time(e);
+            if a > st {
+                a -= Duration::days(1);
+            }
+            let b = in_shift(a, l);
+            let before: i64 = sessions.iter().map(|x| x.minutes).sum();
+            for x in sessions.iter_mut() {
+                x.start = x.start.clamp(a, b);
+                x.end = x.end.clamp(a, b);
+                x.minutes = mins(x.start, x.end);
+            }
+            sessions.retain(|x| x.minutes > 0);
+            let cut = before - sessions.iter().map(|x| x.minutes).sum::<i64>();
+            if cut > 0 {
+                rules.push(("FX-01", format!("strict: {cut} minutes outside {}–{} not counted", e.format("%H:%M"), l.format("%H:%M"))));
+            }
         }
     }
 
@@ -465,7 +581,11 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     let gross: i64 = worked.iter().map(|(a, b)| mins(*a, *b)).sum();
     let gaps: Vec<Span> = worked.windows(2).map(|w| (w[0].1, w[1].0)).collect();
     let gap_total: i64 = gaps.iter().map(|(a, b)| mins(*a, *b)).sum();
-    let required = d.shift.map(|x| x.required_minutes as i64).unwrap_or(480);
+    // FX-02: a flexible shift may expect a set number of hours instead of its own.
+    let required = match (flex_shift, s.flexible_expected_minutes) {
+        (Some(_), Some(m)) => m as i64,
+        _ => d.shift.map(|x| x.required_minutes as i64).unwrap_or(480),
+    };
     let shift_break = d.shift.and_then(|sh| Some((sh.break_start?, sh.break_end?))).zip(span).map(|((a, b), (st, _))| (in_shift(st, a), in_shift(st, b)));
     let mut extra_break = 0; // deducted on top of the gaps
     let mut early_from_break = 0;
@@ -520,7 +640,19 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     if outside && s.break_outside_window != OutsideWindow::Deduct {
         flags.push(BREAK_OUTSIDE_WINDOW);
     }
-    let net = (gross - extra_break).max(0);
+    let mut net = (gross - extra_break).max(0);
+    if flex_shift.is_some() {
+        // FX-04: a cap on the hours a flexible day can count.
+        if let Some(cap) = s.flexible_max_minutes.map(|m| m as i64).filter(|c| net > *c) {
+            rules.push(("FX-04", format!("{} minutes counted of {net} (daily maximum)", cap)));
+            net = cap;
+        }
+        // FX-03: the extra or missing time against the expected hours.
+        if s.flexible_show_deviation && net != required && gross > 0 {
+            let dev = net - required;
+            rules.push(("FX-03", format!("{}{} minutes against {} expected", if dev > 0 { "+" } else { "" }, dev, required)));
+        }
+    }
     let break_minutes = gap_total + extra_break;
 
     // Costed to the branch where punched (E17).
@@ -553,6 +685,9 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         flags,
         costed,
         rules,
+        late_penalty_minutes: 0,
+        early_penalty_minutes: 0,
+        penalty_days: 0.0,
     };
 
     // Step 8: a holiday or weekly off is neither late nor early; the hours are kept (HD-02, DEC-38).
@@ -658,7 +793,9 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         out.late_minutes = late;
         if late > 0 && o.late_waived {
             out.rules.push(("LA-17", "late waived".into()));
-        } else if late > 0 && overstay == 0 && s.late_to_permission == ToPermission::Automatic && o.permissions_left > 0 && o.permission_unit_minutes > 0 {
+        } else if late > 0 && overstay == 0 && s.late_to_permission == ToPermission::Automatic && o.permissions_left > 0 && o.permission_unit_minutes > 0
+            && raw <= o.permission_unit_minutes as i64
+        {
             let unit = o.permission_unit_minutes as i64;
             let p = (r, r + Duration::minutes((raw + unit - 1) / unit * unit));
             out.permission_used = Some(p);
@@ -667,9 +804,6 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         } else if late > 0 && basis == StatusBasis::Hours {
             out.rules.push(("DS-01", "hours-based: late reported, no penalty".into()));
         } else if late > 0 {
-            if s.late_to_permission == ToPermission::Suggest {
-                out.flags.push(PERMISSION_SUGGESTED);
-            }
             let extra = out.last_out.filter(|_| !missed && !auto_closed).zip(end_ref).map_or(0, |(l, e)| mins(e, l).max(0));
             if s.late_compensation && s.late_compensation_window == CompensationWindow::SameDay && late <= s.late_compensation_max_minutes as i64 && extra >= late {
                 out.rules.push(("LA-13", format!("{late} late minutes made up by {extra} extra")));
@@ -691,6 +825,7 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
                     Some(SlabAction::None) | None => {}
                 }
                 out.rules.push(("LA-05", format!("{late} late minutes: {:?}", slab_for(&s.late_slabs, late))));
+                out.late_penalty_minutes = late;
             }
         }
     }
@@ -721,7 +856,9 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
             out.rules.push(("EC-16", "early check-out waived".into()));
         } else if compensated {
             out.rules.push(("EC-12", "made up by approved early arrival".into()));
-        } else if s.early_to_permission == ToPermission::Automatic && out.permission_used.is_none() && o.permissions_left > 0 && o.permission_unit_minutes > 0 {
+        } else if s.early_to_permission == ToPermission::Automatic && out.permission_used.is_none() && o.permissions_left > 0 && o.permission_unit_minutes > 0
+            && early <= o.permission_unit_minutes as i64
+        {
             let unit = o.permission_unit_minutes as i64;
             let p = (r - Duration::minutes((early + unit - 1) / unit * unit), r);
             out.permission_used = Some(p);
@@ -735,9 +872,6 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
             }
             out.rules.push(("EC-14", "left early without approval".into()));
         } else {
-            if s.early_to_permission == ToPermission::Suggest {
-                out.flags.push(PERMISSION_SUGGESTED);
-            }
             match slab_for(&s.early_slabs, early) {
                 Some(SlabAction::Mark | SlabAction::HoldCheckIn) => out.early_mark = true,
                 Some(SlabAction::DeductMinutes) => out.deduct_minutes += early,
@@ -748,6 +882,7 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
                 Some(SlabAction::None) | None => {}
             }
             out.rules.push(("EC-04", format!("{early} early minutes: {:?}", slab_for(&s.early_slabs, early))));
+            out.early_penalty_minutes = early;
         }
     }
 
@@ -823,8 +958,70 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     } else if status == Status::Absent && cut == 0.0 && worked_any {
         cut = 1.0;
     }
+    // Period penalties (LA-06–11, EC-05–10): every Nth mark after the free ones, and minutes over the limit.
+    // Counted together (EC-10 combined), late and early share the late settings, marks and minutes.
+    let p = d.period;
+    let (lm, em) = (out.late_mark as u32, out.early_mark as u32);
+    let together = s.early_counter == EarlyCounter::Combined;
+    let mut penalty = 0.0_f64;
+    let mut size = |what: &'static str, n: u32, sz: PenaltySize, rules: &mut Vec<(&'static str, String)>, flags: &mut Vec<&'static str>| {
+        if n == 0 {
+            return;
+        }
+        match sz {
+            PenaltySize::HalfDay => penalty += 0.5 * n as f64,
+            PenaltySize::FullDay => penalty += n as f64,
+            PenaltySize::FixedAmount => flags.push(FIXED_PENALTY),
+        }
+        rules.push((what, format!("period penalty: {sz:?}")));
+    };
+    if together {
+        if s.late_count_penalty {
+            let n = count_penalties(p.late_marks + p.early_marks, lm + em, s.late_free_marks, s.late_penalty_every);
+            size("LA-08", n, s.late_penalty_size, &mut out.rules, &mut out.flags);
+        }
+    } else {
+        if s.late_count_penalty {
+            let n = count_penalties(p.late_marks, lm, s.late_free_marks, s.late_penalty_every);
+            size("LA-08", n, s.late_penalty_size, &mut out.rules, &mut out.flags);
+        }
+        if s.early_count_penalty {
+            let n = count_penalties(p.early_marks, em, s.early_free_marks, s.early_penalty_every);
+            size("EC-07", n, s.early_penalty_size, &mut out.rules, &mut out.flags);
+        }
+    }
+    let minutes = |what: &'static str, before: i64, today: i64, th: u32, rule: MinutesRule, per: Option<u32>, rules: &mut Vec<(&'static str, String)>| {
+        let (m, days) = minutes_penalty(before, today, th, rule, per);
+        if m > 0 || days > 0.0 {
+            rules.push((what, format!("over {th} minutes in the period: {m} minutes, {days} days")));
+        }
+        (m, days)
+    };
+    let mut extra_minutes = 0;
+    let mut add = |(m, days): (i64, f64)| {
+        extra_minutes += m;
+        penalty += days;
+    };
+    if together {
+        if s.late_minutes_penalty {
+            add(minutes("LA-11", p.late_minutes + p.early_minutes, out.late_penalty_minutes + out.early_penalty_minutes, s.late_minutes_threshold, s.late_minutes_rule, s.late_minutes_per, &mut out.rules));
+        }
+    } else {
+        if s.late_minutes_penalty {
+            add(minutes("LA-11", p.late_minutes, out.late_penalty_minutes, s.late_minutes_threshold, s.late_minutes_rule, s.late_minutes_per, &mut out.rules));
+        }
+        if s.early_minutes_penalty {
+            add(minutes("EC-09", p.early_minutes, out.early_penalty_minutes, s.early_minutes_threshold, s.early_minutes_rule, s.early_minutes_per, &mut out.rules));
+        }
+    }
+    // A day cut replaces minute deductions (§3.2); the cut and penalties together never pass one day.
+    if cut == 0.0 {
+        out.deduct_minutes += extra_minutes;
+    }
+    let total = (cut + penalty).min(1.0);
+    out.penalty_days = total - cut;
     out.status = status;
-    out.deduction_days = cut;
+    out.deduction_days = total;
     out
 }
 
@@ -874,6 +1071,7 @@ mod tests {
             early_grace_left: None,
             past_cutoff: false,
             today: date() + Duration::days(10),
+            period: PeriodCounts::default(),
         }
     }
     fn hm(h: i64, m: i64) -> i64 {
@@ -1002,12 +1200,77 @@ mod tests {
     }
 
     #[test]
+    fn five_minute_gap_early_arrival_strict_flexible_and_shop_closed() {
+        let s = AtSettings::default();
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        // Gap: a night shift ending 07:00 and a day shift starting 07:00 the next day are too close; 07:05 is fine.
+        let night = ShiftTimes { start_time: t(23, 0), end_time: t(7, 0), is_night: true, ..ShiftTimes::default() };
+        let early = ShiftTimes { start_time: t(7, 0), end_time: t(15, 0), ..ShiftTimes::default() };
+        let later = ShiftTimes { start_time: t(7, 5), end_time: t(15, 0), ..ShiftTimes::default() };
+        let tomorrow = date() + Duration::days(1);
+        assert!(too_close(date(), &night, tomorrow, &early).is_some());
+        assert!(too_close(date(), &night, tomorrow, &later).is_none());
+        // Early arrival: 2 hours early counts 60 minutes and is flagged.
+        let r = calculate(&day(&ShiftTimes::default(), &s, io((7, 0), Some((18, 0)))));
+        assert!(r.flags.contains(&EARLY_ARRIVAL_OVER), "{:?}", r.flags);
+        assert_eq!(r.first_in, Some(at(8, 0)));
+        // Strict flexible: work before the 08:00 band start does not count.
+        let flex = ShiftTimes { kind: ShiftKind::Flexible, flex_earliest: Some(t(8, 0)), flex_latest: Some(t(20, 0)), ..ShiftTimes::default() };
+        let lenient = calculate(&day(&flex, &s, io((7, 0), Some((17, 0))))).net_minutes;
+        let strict = AtSettings { flexible_mode: FlexibleMode::Strict, ..AtSettings::default() };
+        assert_eq!(calculate(&day(&flex, &strict, io((7, 0), Some((17, 0))))).net_minutes, lenient - 60);
+        // Cap: at most 8 hours count.
+        let capped = AtSettings { flexible_max_minutes: Some(480), ..AtSettings::default() };
+        assert_eq!(calculate(&day(&flex, &capped, io((8, 0), Some((19, 0))))).net_minutes, 480);
+        // Shop closed at 17:00: the open check-in ends then (no early mark); a later punch is kept but not counted.
+        let plain = ShiftTimes::default();
+        let mut d = day(&plain, &s, vec![p(at(9, 0), Dir::In), p(at(17, 30), Dir::In)]);
+        d.overlays.shop_closed_at = Some(at(17, 0));
+        let r = calculate(&d);
+        assert!(r.flags.contains(&SHOP_CLOSED) && r.flags.contains(&AFTER_SHOP_CLOSED), "{:?}", r.flags);
+        assert_eq!((r.last_out, r.early_mark), (Some(at(17, 0)), false));
+    }
+
+    #[test]
+    fn period_penalties_every_nth_mark_and_minutes_over_the_limit() {
+        // Counting: 2 free marks, then every 3rd: marks 5, 8, 11 are penalties.
+        assert_eq!((1..=11).filter(|n| count_penalties(n - 1, 1, 2, 3) == 1).collect::<Vec<_>>(), vec![5, 8, 11]);
+        assert_eq!(count_penalties(3, 2, 2, 3), 1); // a day with both marks (together) passes mark 5
+        // Minutes: 60 allowed; 50 before + 30 today = 20 over.
+        assert_eq!(minutes_penalty(50, 30, 60, MinutesRule::DeductExcess, None), (20, 0.0));
+        assert_eq!(minutes_penalty(100, 30, 60, MinutesRule::HalfDayPer, Some(60)), (0, 0.5)); // 40 → 70 over: one 60 passed
+        assert_eq!(period_start(date(), CounterReset::Quarter).to_string(), "2026-10-01");
+
+        let plain = ShiftTimes::default();
+        // The 3rd late mark this month with "every 3rd = half day": present, half a day cut.
+        let s = AtSettings { late_count_penalty: true, late_penalty_every: 3, ..AtSettings::default() };
+        let mut d = day(&plain, &s, io((9, 20), Some((18, 0))));
+        d.period.late_marks = 2;
+        let r = calculate(&d);
+        assert_eq!((r.status, r.late_mark, r.deduction_days, r.penalty_days), (Status::Present, true, 0.5, 0.5));
+        d.period.late_marks = 1;
+        assert_eq!(calculate(&d).deduction_days, 0.0);
+        // Together: one earlier early mark plus one late counts as the 2nd... and 3rd with 2 before.
+        let both = AtSettings { early_counter: EarlyCounter::Combined, ..s.clone() };
+        let mut d = day(&plain, &both, io((9, 20), Some((18, 0))));
+        d.period = PeriodCounts { late_marks: 1, early_marks: 1, ..PeriodCounts::default() };
+        assert_eq!(calculate(&d).penalty_days, 0.5);
+        // Minutes: 60 allowed in the period, 50 used, 20 late today → 10 minutes deducted.
+        let m = AtSettings { late_minutes_penalty: true, ..AtSettings::default() };
+        let mut d = day(&plain, &m, io((9, 20), Some((18, 0))));
+        d.period.late_minutes = 50;
+        let r = calculate(&d);
+        assert_eq!((r.late_penalty_minutes, r.deduct_minutes), (20, 10));
+    }
+
+    #[test]
     fn w1_w2_night_shift_and_overlapping_windows() {
         let s = AtSettings::default();
         let night = ShiftTimes { start_time: NaiveTime::from_hms_opt(22, 0, 0).unwrap(), end_time: NaiveTime::from_hms_opt(6, 0, 0).unwrap(), is_night: true, ..ShiftTimes::default() };
         let next = |h, m| (date() + Duration::days(1)).and_hms_opt(h, m, 0).unwrap();
         let r = calculate(&day(&night, &s, vec![p(at(21, 52), Dir::In), p(next(6, 4), Dir::Out)]));
-        assert_eq!((r.status, r.late_minutes, r.early_minutes, r.first_in), (Status::Present, 0, 0, Some(at(22, 0))));
+        // EA: the 8 early minutes count (up to 60 do by default).
+        assert_eq!((r.status, r.late_minutes, r.early_minutes, r.first_in), (Status::Present, 0, 0, Some(at(21, 52))));
         assert_eq!(window(date(), &night).1, next(12, 0)); // finalised after 13:00 (§3.26)
         // W2: 4 Nov 08:55 is in both windows; nearest boundary is the day shift's start.
         let dayshift = ShiftTimes::default();

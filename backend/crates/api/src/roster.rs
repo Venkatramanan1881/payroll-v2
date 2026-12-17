@@ -53,7 +53,15 @@ pub async fn view(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
     let (from, to) = range(from, to)?;
     let em = em_settings(&mut ctx.tx, today()).await?;
     // Employees visible to the caller, as placed on the first day of the range; 100 per page.
-    let mut qb = QueryBuilder::new("SELECT e.id, e.employee_code, e.full_name");
+    // With the placement names, so the grid can filter its employee column by them.
+    let mut qb = QueryBuilder::new(
+        "SELECT e.id, e.employee_code, e.full_name,
+           (SELECT name FROM app.branches WHERE id = jv.master_branch_id) AS branch,
+           (SELECT name FROM app.departments WHERE id = jv.department_id) AS department,
+           (SELECT name FROM app.designations WHERE id = jv.designation_id) AS designation,
+           (SELECT name FROM app.employee_types WHERE id = jv.employee_type_id) AS employee_type,
+           (SELECT name FROM app.categories WHERE id = jv.category_id) AS category",
+    );
     push_filtered(&mut qb, &ctx, &scope, &em, from, &filters)?;
     qb.push(" AND jv.id IS NOT NULL");
     if let Some(e) = employee {
@@ -101,7 +109,12 @@ pub async fn view(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
         .map(|r| {
             let id: Uuid = r.get("id");
             json!({
-                "employee": { "id": id, "employee_code": r.get::<String, _>("employee_code"), "full_name": r.get::<String, _>("full_name") },
+                "employee": {
+                    "id": id, "employee_code": r.get::<String, _>("employee_code"), "full_name": r.get::<String, _>("full_name"),
+                    "branch": r.get::<Option<String>, _>("branch"), "department": r.get::<Option<String>, _>("department"),
+                    "designation": r.get::<Option<String>, _>("designation"), "employee_type": r.get::<Option<String>, _>("employee_type"),
+                    "category": r.get::<Option<String>, _>("category"),
+                },
                 "entries": by_id.get(&id).cloned().unwrap_or(json!({})),
             })
         })
@@ -192,6 +205,15 @@ pub(crate) async fn apply_entries(ctx: &mut Ctx, em: &EmSettings, entries: Vec<E
                     continue;
                 }
                 _ => {}
+            }
+        }
+        // Platform rule: at least 5 minutes between this shift and the ones the day before and after.
+        if let Some(s) = en.shift_id {
+            if let Some(times) = crate::days::shift_times(&mut ctx.tx, s, en.work_date).await? {
+                if let Some(msg) = crate::days::gap_problem(&mut ctx.tx, en.employee_id, en.work_date, &times).await? {
+                    out.failed.push(json!({ "employee_id": en.employee_id, "work_date": en.work_date, "code": "shift_gap", "message": msg }));
+                    continue;
+                }
             }
         }
         if !replace_entry(ctx, &en, source).await? {

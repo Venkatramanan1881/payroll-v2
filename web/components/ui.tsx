@@ -1,9 +1,11 @@
 "use client";
-import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { MouseEvent as ReactMouseEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { ApiError } from "@/lib/api";
 import { locate } from "@/lib/nav";
+import { GooeyNav } from "./GooeyNav";
 
 export const Icon = ({ name, fill, size }: { name: string; fill?: boolean; size?: number }) => (
   <span className={`ms${fill ? " fill" : ""}`} style={size ? { fontSize: size } : undefined} aria-hidden>
@@ -99,34 +101,88 @@ export function Card({ title, actions, children, pad = true }: { title?: ReactNo
 }
 
 /** Problem details as a banner: title, detail, and field errors not shown beside an input. */
+/** Field names the server uses → the words the screens use. */
+const FIELD_LABELS: Record<string, string> = {
+  reason: "Reason", note: "Note", remarks: "Remarks", email: "Email", password: "Password", mobile: "Mobile number",
+  full_name: "Name", display_name: "Name", name: "Name", code: "Code", short_code: "Short code", employee_code: "Employee code",
+  employee_id: "Employee", employee_ids: "Employees", work_date: "Date", date: "Date", from: "From", to: "To",
+  valid_from: "Starts on", valid_to: "Ends on", effective_from: "Starts on", effective_date: "Effective date",
+  joining_date: "Joining date", date_of_birth: "Date of birth", last_working_day: "Last working day",
+  start_time: "Start time", end_time: "End time", in_time: "Check-in", out_time: "Check-out", punch_time: "Punch time",
+  branch_id: "Branch", branch_ids: "Branches", master_branch_id: "Branch", department_id: "Department", designation_id: "Designation",
+  shift_id: "Shift", default_shift_id: "Shift", policy_set_id: "Policy", outcome: "Decision", file: "File", minutes: "Minutes",
+  status: "Status", to_status: "New status", net_minutes: "Hours worked", deduction_days: "Deduction",
+};
+
+/** "items.1.from" → "Row 2 · From"; unknown names are written out in words ("window_start" → "Window start"). */
+export function fieldLabel(field: string): string {
+  return field
+    .split(".")
+    .filter((p) => p !== "items" && p !== "entries" && p !== "rows")
+    .map((p) => (/^\d+$/.test(p) ? `Row ${Number(p) + 1}` : FIELD_LABELS[p] ?? (p.replace(/_ids?$/, "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()))))
+    .join(" · ");
+}
+
+/** The heading for an error, in plain words. */
+function errorTitle(e: ApiError, onlyInline: boolean): string {
+  if (e.status === 0) return "Can't reach the server";
+  if (e.code === "validation_failed" || e.status === 422 && e.errors.length) return onlyInline ? "Check the highlighted fields" : e.errors.length === 1 ? "One thing to fix" : "A few things to fix";
+  if (e.code === "invalid_credentials") return "Wrong email or password";
+  if (e.status === 401) return "Please sign in again";
+  if (e.status === 403) return "You don't have permission for this";
+  if (e.status === 404) return "Not found";
+  if (e.status === 409) return e.title && !/^[a-z_]+$/.test(e.title) ? e.title : "This clashes with something already saved";
+  if (e.status === 412) return "This was changed by someone else";
+  if (e.status === 413) return "The file is too large";
+  if (e.status === 429) return "Too many tries — wait a moment";
+  if (e.status >= 500) return "Something went wrong on our side";
+  return e.title && !/^[a-z_]+$/.test(e.title) ? e.title : "That didn't work";
+}
+
+/** The sentence under the heading, or nothing when the heading says it all. */
+function errorDetail(e: ApiError, title: string): string {
+  if (e.status === 0) return "Check your internet connection and try again.";
+  if (e.code === "invalid_credentials") return "Check them and try again.";
+  if (e.status === 401) return "Your session has ended.";
+  if (e.status === 412) return "Reload the page to see the latest, then make your change again.";
+  if (e.status >= 500) return "Nothing was saved. Try again; if it keeps happening, contact support.";
+  if (e.code === "validation_failed") return "";
+  const d = e.detail?.trim() ?? "";
+  // Server details that are only a restatement or technical are left out.
+  if (!d || d === title || d === e.title || /^[a-z_]+$/.test(d) || /`/.test(d)) return "";
+  return d;
+}
+
 export function ErrorBox({ error, fields = [] }: { error: ApiError | null; fields?: string[] }) {
   if (!error) return null;
   const rest = error.errors.filter((e) => !fields.includes(e.field));
-  const msg =
-    error.status === 403 && error.code === "forbidden"
-      ? "You don't have permission for this."
-      : error.status === 412
-        ? "Someone changed this record since you opened it. Reload and try again."
-        : error.detail || error.title;
+  const title = errorTitle(error, error.errors.length > 0 && rest.length === 0);
+  const detail = errorDetail(error, title);
+  // One problem: say it in the heading's sentence rather than as a list of one.
+  const single = rest.length === 1 && !detail ? rest[0] : null;
   return (
-    <div className="alert" role="alert">
+    <div className="alert" role="alert" title={[error.code, error.status || ""].filter(Boolean).join(" · ")}>
       <Icon name="error" />
       <div>
-        <strong>{error.title || error.code}</strong>
-        {msg && msg !== error.title && <div>{msg}</div>}
-        {rest.length > 0 && (
-          <ul>
-            {rest.map((e, i) => (
-              <li key={i}>
-                {e.field && <code>{e.field}</code>} {e.message}
-              </li>
-            ))}
-          </ul>
+        <strong>{title}</strong>
+        {detail && <div>{detail}</div>}
+        {single ? (
+          <div>
+            {single.field && <b>{fieldLabel(single.field)}: </b>}
+            {single.message}
+          </div>
+        ) : (
+          rest.length > 0 && (
+            <ul>
+              {rest.map((e, i) => (
+                <li key={i}>
+                  {e.field && <b>{fieldLabel(e.field)}: </b>}
+                  {e.message}
+                </li>
+              ))}
+            </ul>
+          )
         )}
-        <div className="muted small">
-          {error.code}
-          {error.status ? ` · ${error.status}` : ""}
-        </div>
       </div>
     </div>
   );
@@ -526,6 +582,14 @@ export function MultiSelect({ value, onChange, ...p }: { value: string[]; onChan
 /** Right-side drawer for forms; `center` for short confirmations. */
 export function Modal({ open, title, onClose, children, footer, wide, center }: { open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; center?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const downOutside = useRef(false);
+  // The dialog element itself is the backdrop area; its content fills the panel, so a target of the dialog that lies
+  // outside the panel's box is a backdrop click.
+  const outside = (e: ReactMouseEvent) => {
+    if (e.target !== ref.current) return false;
+    const r = ref.current.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -533,7 +597,10 @@ export function Modal({ open, title, onClose, children, footer, wide, center }: 
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} className={`modal${wide ? " wide" : ""}${center ? " center" : ""}`} onClose={onClose}>
+    // A click on the backdrop (outside the panel) closes it; a drag that starts inside and ends outside does not.
+    <dialog ref={ref} className={`modal${wide ? " wide" : ""}${center ? " center" : ""}`} onClose={onClose}
+      onMouseDown={(e) => { downOutside.current = outside(e); }}
+      onClick={(e) => { if (downOutside.current && outside(e)) onClose(); downOutside.current = false; }}>
       {open && (
         <>
           <header className="card-head">
@@ -550,9 +617,9 @@ export function Modal({ open, title, onClose, children, footer, wide, center }: 
   );
 }
 
-const GOOD = ["active", "approved", "present", "enrolled", "finalised", "done", "effective", "completed", "employee_portal"];
-const WARN = ["pending", "pending_approval", "probation", "notice", "draft", "scheduled", "provisional", "half_day", "processing", "queued", "irregular"];
-const BAD = ["inactive", "rejected", "exited", "absent", "suspended", "discarded", "failed", "locked", "voided", "withdrawn", "cancelled"];
+const GOOD = ["active", "approved", "present", "reviewed", "ok", "leave", "informed_leave", "permission", "accepted", "enrolled", "finalised", "done", "effective", "completed", "employee_portal"];
+const WARN = ["pending", "escalated", "pending_approval", "probation", "notice", "draft", "scheduled", "provisional", "half_day", "processing", "queued", "irregular", "to_review", "mark"];
+const BAD = ["inactive", "rejected", "auto_rejected", "exited", "absent", "suspended", "discarded", "failed", "locked", "voided", "withdrawn", "cancelled", "uninformed_leave"];
 export function Pill({ value }: { value?: string | null }) {
   if (!value) return <span className="muted">—</span>;
   const tone = GOOD.includes(value) ? "good" : WARN.includes(value) ? "warn" : BAD.includes(value) ? "bad" : "";
@@ -561,20 +628,17 @@ export function Pill({ value }: { value?: string | null }) {
 
 export const Code = ({ children }: { children: ReactNode }) => <span className="code">{children}</span>;
 
+/** In-page tabs: Rare UI's gooey nav (components/GooeyNav.tsx), the selected tab lifts out of the bar. */
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: string }[] }) {
   return (
-    <div className="tabs" role="tablist">
-      {tabs.map((t) => (
-        <button key={t.value} role="tab" aria-selected={t.value === value} className={t.value === value ? "on" : ""} onClick={() => onChange(t.value)}>
-          {t.label}
-        </button>
-      ))}
-    </div>
+    <GooeyNav tablist size="sm" className="tabs-gooey" items={tabs.map((t) => t.label)}
+      value={Math.max(0, tabs.findIndex((t) => t.value === value))} onChange={(i) => onChange(tabs[i].value)} />
   );
 }
 
 /** filter: values the column filter keeps when the table opens (e.g. ["active"]). */
-type Col<T> = { h: ReactNode; c: (r: T) => ReactNode; w?: string; right?: boolean; filter?: string[] };
+/** tight: a narrow column (e.g. one day of a month); its sort arrow shows only when sorted, its filter on hover. */
+type Col<T> = { h: ReactNode; c: (r: T) => ReactNode; w?: string; right?: boolean; filter?: string[]; tight?: boolean };
 const text = (v: unknown): string | null => (typeof v === "string" || typeof v === "number" ? String(v) : null);
 const label = (h: ReactNode, i: number) => text(h) || `Column ${i + 1}`;
 /** A cell's text, read from its children (or a Pill's value); null when it has none. */
@@ -583,7 +647,8 @@ const plain = (v: unknown): string | null => {
   if (typeof v === "string" || typeof v === "number") return String(v);
   if (Array.isArray(v)) {
     const parts = v.map(plain).filter((x): x is string => x !== null);
-    return parts.length ? parts.join("") : null;
+    // Text pieces ("5", " m") join as they are; a list of elements (tags) reads "late, missed_punch".
+    return parts.length ? parts.join(v.some((x) => x && typeof x === "object") ? ", " : "") : null;
   }
   if (typeof v === "object" && "props" in v) {
     const p = ((v as { props?: { children?: unknown; value?: unknown } }).props ?? {});
@@ -594,9 +659,74 @@ const plain = (v: unknown): string | null => {
 const BLANK = "";
 
 /** One column's filter: search, tick the values to keep, Apply. */
+/**
+ * Filter fields that apply only on Submit: edit `draft`, and `submit` (a button for the filter bar) hands it to
+ * `apply`. The draft follows the applied value when that changes from elsewhere.
+ */
+export function useDraft<T>(value: T, apply: (v: T) => void) {
+  const [draft, setDraft] = useState(value);
+  const key = JSON.stringify(value);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setDraft(value), [key]);
+  const dirty = JSON.stringify(draft) !== key;
+  const submit = (
+    <Button kind={dirty ? "main" : undefined} icon="check" className="filter-submit" title={dirty ? "Apply the filters" : "Filters applied"} onClick={() => apply(draft)}>
+      Submit
+    </Button>
+  );
+  return { draft, setDraft, dirty, submit };
+}
+
+/** One filterable field of a list that is not a Table (cards, review rows): its label and the text of each row. */
+export type RowFilterCol<T> = { label: string; get: (r: T) => string | null | undefined };
+
+/**
+ * Column filters for lists that are not a Table: a bar with one Excel-style filter per field (the same pop-up as a
+ * Table's column filter). Returns the rows that pass and the bar to show above the list.
+ */
+export function useRowFilters<T>(rows: T[], cols: RowFilterCol<T>[]) {
+  const [f, setF] = useState<Record<string, Set<string>>>({});
+  const [open, setOpen] = useState<{ label: string; at: DOMRect } | null>(null);
+  const val = (c: RowFilterCol<T>, r: T) => c.get(r) || BLANK;
+  const pass = (r: T, skip?: string) => cols.every((c) => c.label === skip || !f[c.label] || f[c.label].has(val(c, r)));
+  const filtered = rows.filter((r) => pass(r));
+  // Values left by the other filters, plus this field's own ticks so they can be unticked.
+  const values = (label: string) => {
+    const c = cols.find((x) => x.label === label)!;
+    const v = new Set(rows.filter((r) => pass(r, label)).map((r) => val(c, r)));
+    f[label]?.forEach((x) => v.add(x));
+    return [...v].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  };
+  const active = Object.keys(f).length > 0;
+  const popup = open && (
+    <ColFilter values={values(open.label)} picked={f[open.label]} at={open.at} onClose={() => setOpen(null)}
+      onApply={(v) => { const n = { ...f }; if (v) n[open.label] = v; else delete n[open.label]; setF(n); setOpen(null); }} />
+  );
+  const bar = (
+    <div className="row-filters" role="toolbar" aria-label="Filters">
+      <Icon name="filter_list" />
+      {cols.map((c) => (
+        <button key={c.label} type="button" className={`rf-btn${f[c.label] ? " on" : ""}`} aria-label={`Filter ${c.label}`}
+          onClick={(e) => setOpen({ label: c.label, at: e.currentTarget.getBoundingClientRect() })}>
+          {c.label}{f[c.label] ? ` · ${f[c.label].size}` : ""} <Icon name="expand_more" />
+        </button>
+      ))}
+      {active && <button type="button" className="btn link" onClick={() => setF({})}>Clear filters</button>}
+      {active && <span className="muted small">{filtered.length} of {rows.length} shown</span>}
+      {popup}
+    </div>
+  );
+  /** For a filter opened from elsewhere (a column header): open one field's pop-up, and how many values it keeps. */
+  const openAt = (label: string, at: DOMRect) => setOpen({ label, at });
+  const picked = (label: string) => f[label]?.size ?? 0;
+  const clearOne = (label: string) => setF((x) => { const n = { ...x }; delete n[label]; return n; });
+  return { filtered, bar, popup, active, openAt, picked, clearOne, clear: () => setF({}) };
+}
+
 function ColFilter({ values, picked, at, onApply, onClose }: { values: string[]; picked?: Set<string>; at: DOMRect; onApply: (v?: Set<string>) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
-  const [draft, setDraft] = useState<Set<string>>(new Set(picked ?? []));
+  // No filter yet means every value shows, so every box starts ticked (as in Excel).
+  const [draft, setDraft] = useState<Set<string>>(new Set(picked ?? values));
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const down = (e: MouseEvent) => !box.current?.contains(e.target as Node) && onClose();
@@ -635,10 +765,11 @@ function ColFilter({ values, picked, at, onApply, onClose }: { values: string[];
         {!items.length && <span className="muted small">No matches</span>}
       </div>
       <div className="col-filter-foot">
-        <button type="button" className="btn link" onClick={() => onApply(undefined)}>Clear all</button>
+        <button type="button" className="btn link" onClick={() => onApply(undefined)}>Clear filter</button>
         <span className="row" style={{ gap: 8 }}>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="main" onClick={() => onApply(draft.size ? draft : undefined)}>Apply</Button>
+          {/* Everything ticked is the same as no filter; nothing ticked would hide every row. */}
+          <Button kind="main" disabled={!draft.size} onClick={() => onApply(values.every((v) => draft.has(v)) ? undefined : draft)}>Submit</Button>
         </span>
       </div>
     </div>
@@ -650,7 +781,8 @@ function ColFilter({ values, picked, at, onApply, onClose }: { values: string[];
  * already loaded; cards on phones. Columns whose cell is plain text or a number sort, search and export by it.
  * shortcut: search/sort/paging cover only the loaded rows; server-side filters stay above the table.
  */
-export function Table<T>({ rows, cols, onRow, empty, name, search = true, exports = true, fill = true }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean; fill?: boolean }) {
+/** fit: columns share the width and cells wrap, so the table scrolls sideways only below minWidth (px). */
+export function Table<T>({ rows, cols, onRow, empty, name, search = true, exports = false, fill = true, fit = false, minWidth, tools: showTools = true, shownRef }: { rows: T[] | undefined | null; cols: Col<T>[]; onRow?: (r: T) => void; empty?: ReactNode; name?: string; search?: boolean; exports?: boolean; fill?: boolean; fit?: boolean; minWidth?: number; tools?: boolean; /** Gets the rows left after search and column filters (for "select all shown"). */ shownRef?: { current: T[] } }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ i: number; asc: boolean } | null>(null);
   const [hidden, setHidden] = useState<Record<number, boolean>>({});
@@ -704,6 +836,7 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
     }
     return out;
   }, [rows, cols, q, sort, filters]);
+  if (shownRef) shownRef.current = list;
 
   if (!rows) return <Loading table />;
   const shown = cols.map((c, i) => ({ ...c, i })).filter((c) => !hidden[c.i]);
@@ -711,11 +844,21 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
   const at = Math.min(page, pages);
   const slice = list.slice((at - 1) * size, at * size);
   const sortable = (c: Col<T>) => rows.length > 1 && !!text(c.h) && rows.some((r) => plain(c.c(r)) !== null);
-  // Distinct cell texts of a column, for its filter (only columns with a heading and some text).
-  const valuesOf = (c: Col<T>) => [...new Set(rows.map((r) => plain(c.c(r)) ?? BLANK))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  // Distinct cell texts of a column, for its filter (only columns with a heading and some text). The other columns'
+  // filters apply first, so a value no remaining row has is not offered (a branch with no late arrivals hides "late").
+  const valuesOf = (i: number) => {
+    let pool = rows;
+    for (const [j, keep] of Object.entries(filters)) if (+j !== i) pool = pool.filter((r) => keep.has(plain(cols[+j]?.c(r)) ?? BLANK));
+    const vals = new Set(pool.map((r) => plain(cols[i].c(r)) ?? BLANK));
+    filters[i]?.forEach((v) => vals.add(v)); // keep this column's own ticks visible so they can be unticked
+    return [...vals].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  };
   const filterable = (c: Col<T>) => !!text(c.h) && rows.some((r) => plain(c.c(r)) !== null);
-  const filtered = Object.keys(filters).length > 0 || q.trim() !== "";
-  const tools = rows.length > 0;
+  // A column counts as filtered only when its filter hides a row: a default "Active" with no inactive rows is not shown.
+  const hiding = new Set(Object.entries(filters).filter(([i, keep]) => (rows ?? []).some((r) => !keep.has(plain(cols[+i]?.c(r)) ?? BLANK))).map(([i]) => +i));
+  const filtered = hiding.size > 0 || q.trim() !== "";
+  // tools={false}: no search, columns or export buttons (sort and column filters stay).
+  const tools = showTools && rows.length > 0;
   const csv = (out: T[]) => {
     const line = (vals: string[]) => vals.map((v) => `"${v.replace(/"/g, '""')}"`).join(",");
     const useful = shown.filter((c) => text(c.h));
@@ -815,21 +958,21 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
         <>
           {/* Header and footer stay put; only the rows scroll. */}
           <div ref={wrapRef} className={`table-wrap has-cards table-scroll${fill ? " fill" : ""}`}>
-            <table className="table">
+            <table className={`table${fit ? " fit" : ""}`} style={minWidth ? { minWidth } : undefined}>
               <thead>
                 <tr>
                   {shown.map((c) => {
-                    const on = !!filters[c.i];
+                    const on = hiding.has(c.i);
                     return (
-                      <th key={c.i} style={{ width: c.w, textAlign: c.right ? "right" : undefined }} aria-sort={sort?.i === c.i ? (sort.asc ? "ascending" : "descending") : undefined}>
+                      <th key={c.i} className={[on && "filtered", c.tight && "tight"].filter(Boolean).join(" ") || undefined} title={on ? `Filtered: ${[...filters[c.i]].map((v) => v || "(Blank)").join(", ")}` : undefined} style={{ width: c.w, textAlign: c.right ? "right" : undefined }} aria-sort={sort?.i === c.i ? (sort.asc ? "ascending" : "descending") : undefined}>
                         <span className="th-in">
                           {sortable(c) ? (
                             <button onClick={() => setSort(sort?.i === c.i ? { i: c.i, asc: !sort.asc } : { i: c.i, asc: true })} title="Sort">
-                              {c.h}
-                              <Icon name={sort?.i === c.i ? (sort.asc ? "arrow_upward" : "arrow_downward") : "unfold_more"} />
+                              <span className="th-title">{c.h}</span>
+                              {(!c.tight || sort?.i === c.i) && <Icon name={sort?.i === c.i ? (sort.asc ? "arrow_upward" : "arrow_downward") : "unfold_more"} />}
                             </button>
                           ) : (
-                            c.h
+                            <span className="th-title">{c.h}</span>
                           )}
                           {filterable(c) && (
                             <button className={`th-filter${on ? " on" : ""}`} title="Filter" aria-label={`Filter ${label(c.h, c.i)}`}
@@ -847,7 +990,7 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
                 {slice.map((r, i) => (
                   <tr key={i} onClick={onRow ? () => onRow(r) : undefined} className={onRow ? "click" : undefined}>
                     {shown.map((c) => (
-                      <td key={c.i} className={c.right ? "num" : undefined}>{c.c(r)}</td>
+                      <td key={c.i} className={[c.right && "num", c.tight && "tight"].filter(Boolean).join(" ") || undefined}>{c.c(r)}</td>
                     ))}
                   </tr>
                 ))}
@@ -863,7 +1006,7 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
           </div>
           {open && (
             <ColFilter
-              values={valuesOf(cols[open.i])}
+              values={valuesOf(open.i)}
               picked={filters[open.i]}
               at={open.at}
               onClose={() => setOpen(null)}
@@ -884,7 +1027,8 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
                 {rest.length > 0 && (
                   <dl>
                     {rest.map((c) => (
-                      <div key={c.i}>
+                      // A column with no heading (row actions) takes the card's full width.
+                      <div key={c.i} className={text(c.h) ? undefined : "wide"}>
                         {text(c.h) && <dt>{c.h}</dt>}
                         <dd>{c.c(r)}</dd>
                       </div>
@@ -995,4 +1139,19 @@ export function CountCards({ title, items, empty = "No employees yet." }: { titl
       )}
     </section>
   );
+}
+
+/** A count tile: label, icon and a big number; a link when href is given. sub: a line under the number. */
+export function Kpi({ l, v, i, href, loading, sub }: { l: string; v: React.ReactNode; i: string; href?: string; loading?: boolean; sub?: ReactNode }) {
+  const body = (
+    <div className="card kpi">
+      <div className="kpi-top">
+        <span>{l}</span>
+        <span className="tile"><Icon name={i} fill /></span>
+      </div>
+      <div className="v">{loading ? <Skeleton w={64} h={26} /> : v}</div>
+      {sub && <div className="muted small" style={{ marginTop: 4 }}>{sub}</div>}
+    </div>
+  );
+  return href ? <Link href={href} style={{ color: "inherit", textDecoration: "none" }}>{body}</Link> : body;
 }

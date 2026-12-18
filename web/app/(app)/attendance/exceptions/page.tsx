@@ -13,6 +13,7 @@ import { ManualChanges } from "../manual/ManualChanges";
 import { AttendanceLog } from "../days/AttendanceLog";
 import { ImportPanel } from "../_import";
 import { DateInput } from "@/components/DateTime";
+import { DailyList } from "./DailyList";
 
 type Outcome = "present" | "informed_leave" | "uninformed_leave" | "permission" | "mark" | "half_day" | "accepted";
 type Item = {
@@ -302,6 +303,9 @@ function DailyReview() {
             </Button>
           </div>
         </div>
+      )}
+      {!punchView && list.data && (
+        <DailyList date={list.data.date ?? f.date} branchId={f.branch_id} outcome={(i) => value(i as Item)} version={list.data} />
       )}
       {open && <AttendanceLog employee={open.employee} date={open.work_date} onClose={() => setOpen(null)} onChanged={list.reload} />}
     </>

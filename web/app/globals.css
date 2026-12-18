@@ -906,6 +906,17 @@ kbd { font-family: var(--mono, monospace); font-size: 11px; padding: 1px 6px; bo
 .seg-opt.on { background: var(--tint); border-color: var(--accent); color: var(--accent-text); font-weight: 500; }
 .seg-opt.bad.on { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
 .seg-opt.bad.on input:checked { background-color: var(--bad); border-color: var(--bad); }
+/* Daily attendance list (attendance/exceptions/DailyList.tsx): the WhatsApp-style preview. */
+.dl-preview { border: 1px solid var(--border); border-radius: 12px; background: var(--input); padding: 16px 18px; font-size: 14px; line-height: 1.7; }
+.dl-preview h3 { margin: 0 0 8px; font-size: 15px; font-weight: 700; letter-spacing: .02em; }
+.dl-preview section + section { margin-top: 14px; }
+.dl-branch { margin: 6px 0 8px; padding: 3px 10px; border-radius: 8px; background: var(--tint); color: var(--accent-text); font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.dl-dept + .dl-dept { margin-top: 10px; }
+.dl-dept ol { margin: 2px 0 0; padding-left: 22px; }
+.dl-dept ol ol { padding-left: 20px; }
+.dl-cat { font-weight: 600; }
+.dl-cat.uninformed { color: var(--bad); }
+.dl-cat.informed, .dl-cat.late, .dl-cat.early, .dl-cat.both, .dl-cat.missed { color: var(--accent-text); }
 .rv-submit { position: sticky; bottom: 12px; display: flex; gap: 12px; align-items: center; justify-content: flex-end; padding: 12px 16px; border-radius: 12px;
   background: var(--card); box-shadow: 0 4px 18px rgba(0,0,0,.12); border: 1px solid var(--border); }
 

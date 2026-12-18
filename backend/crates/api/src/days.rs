@@ -810,6 +810,12 @@ const DAY: &str = concat!("jsonb_build_object('employee', jsonb_build_object('id
     'late_minutes', d.late_minutes, 'early_minutes', d.early_minutes, 'late_mark', d.late_mark, 'early_mark', d.early_mark,
     'deduction_days', d.deduction_days, 'flags', to_jsonb(d.flags), 'branch', jsonb_build_object('id', b.id, 'short_code', b.short_code),
     'costed_branches', d.detail->'costed_branches', 'calculated_at', d.calculated_at, 'reason', d.reason,
+    -- What the system marks the day as until someone reviews it (the daily review's preselection; older days
+    -- calculated before it was stored get the same rule here).
+    'suggested', replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') THEN 'uninformed_leave'
+        WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
+                WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
+        WHEN d.status = 'half_day' THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day'),
     'review', (SELECT jsonb_build_object('id', x.id, 'outcome', x.outcome, 'note', x.note, 'reviewed_at', x.reviewed_at)
                FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL))");
 

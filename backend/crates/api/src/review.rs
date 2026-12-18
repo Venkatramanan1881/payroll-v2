@@ -91,6 +91,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
             'flags', to_jsonb(d.flags), 'deduction_days', d.deduction_days, 'permissions_left', d.detail->'permissions_left',
             -- Late / early is a permission or a half day; days calculated before that suggested the mark.
             'suggested', replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') THEN 'uninformed_leave'
+                WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
                 WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
                 WHEN d.status = 'half_day' THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day'),
             'review', {REVIEW})"

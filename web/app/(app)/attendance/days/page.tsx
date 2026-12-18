@@ -37,7 +37,7 @@ export default function Days() {
         <Field label="To"><DateInput value={dr.draft.to} onChange={(e) => set("to")(e.target.value)} /></Field>
         <Field label="State">
           <Select value={dr.draft.state} onChange={set("state")} placeholder="Any"
-            options={[{ value: "ok", label: "OK" }, { value: "to_review", label: "To review" }, { value: "reviewed", label: "Reviewed" }]} />
+            options={[{ value: "ok", label: "OK" }, { value: "to_review", label: "Yet to review" }, { value: "reviewed", label: "Reviewed" }]} />
         </Field>
         {dr.submit}
       </TabTools>
@@ -59,7 +59,7 @@ export default function Days() {
             { h: "Late", c: (d) => (d.late_minutes ? `${d.late_minutes}m` : "—"), right: true },
             { h: "Early", c: (d) => (d.early_minutes ? `${d.early_minutes}m` : "—"), right: true },
             { h: "Flags", c: (d) => d.flags.map((x) => <Pill key={x} value={x} />) },
-            { h: "State", c: (d) => <><Pill value={d.state} />{d.review && <> <Pill value={d.review.outcome} /></>}</> },
+            { h: "State", c: (d) => <DayState d={d} /> },
           ]}
         />
       </Card>
@@ -69,5 +69,23 @@ export default function Days() {
       </div>
       {open && <DayDetail employee={open.employee} date={open.work_date} onClose={() => setOpen(null)} onChanged={list.reload} />}
     </>
+  );
+}
+
+/** A day's state: reviewed days show only the outcome; days still to review say so, with what the system marked
+ *  them as meanwhile (a permission or half day for late / early, uninformed leave for an absence). */
+function DayState({ d }: { d: Day }) {
+  if (d.review) return <Pill value={d.review.outcome} />;
+  if (d.state !== "to_review") return <Pill value={d.state} />;
+  const auto = d.suggested && d.suggested !== "accepted" ? d.suggested : null;
+  return (
+    <span className="day-state">
+      <Pill value="yet_to_review" />
+      {auto && (
+        <span className="auto-mark" title="Marked by the system. Confirm or change it in Daily review.">
+          <Pill value={auto} /> <span className="muted small">auto</span>
+        </span>
+      )}
+    </span>
   );
 }

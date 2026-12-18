@@ -19,6 +19,8 @@ export type Day = {
   late_mark: boolean; early_mark: boolean; deduction_days: number; flags: string[]; branch: { short_code: string };
   /** The daily review's outcome for this day, if reviewed. */
   review?: { id: string; outcome: string; note: string | null; reviewed_at: string } | null;
+  /** What the system marks the day as until it is reviewed: permission, half_day, uninformed_leave or accepted. */
+  suggested?: string;
 };
 
 /** One employee-day: the calculation, its explanation and HR corrections. Shared by Daily attendance and Exceptions. */

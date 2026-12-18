@@ -239,6 +239,8 @@ textarea { resize: vertical; }
 .pill.good { background: var(--good-bg); color: var(--good); border-color: color-mix(in srgb, var(--good) 28%, transparent); }
 .pill.warn { background: var(--warn-bg); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 28%, transparent); }
 .pill.bad { background: var(--bad-bg); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 28%, transparent); }
+.day-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.auto-mark { display: inline-flex; align-items: center; gap: 4px; }
 .code { display: inline-block; padding: 2px 7px; border-radius: 6px; background: var(--tint); color: var(--accent-text); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .tabs { display: inline-flex; gap: 4px; padding: 4px; background: var(--input); border-radius: 999px; flex-wrap: wrap; }
 .tabs button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 500; padding: 7px 16px; border-radius: 999px; cursor: pointer; }

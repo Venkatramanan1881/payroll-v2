@@ -618,7 +618,7 @@ export function Modal({ open, title, onClose, children, footer, wide, center }: 
 }
 
 const GOOD = ["active", "approved", "present", "reviewed", "ok", "leave", "informed_leave", "permission", "accepted", "enrolled", "finalised", "done", "effective", "completed", "employee_portal"];
-const WARN = ["pending", "escalated", "pending_approval", "probation", "notice", "draft", "scheduled", "provisional", "half_day", "processing", "queued", "irregular", "to_review", "mark"];
+const WARN = ["pending", "escalated", "pending_approval", "probation", "notice", "draft", "scheduled", "provisional", "half_day", "processing", "queued", "irregular", "to_review", "yet_to_review", "mark"];
 const BAD = ["inactive", "rejected", "auto_rejected", "exited", "absent", "suspended", "discarded", "failed", "locked", "voided", "withdrawn", "cancelled", "uninformed_leave"];
 export function Pill({ value }: { value?: string | null }) {
   if (!value) return <span className="muted">—</span>;

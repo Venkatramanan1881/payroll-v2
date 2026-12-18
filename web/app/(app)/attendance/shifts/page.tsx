@@ -24,6 +24,8 @@ const NO_BREAK: OwnBreak = { break_kind: "none", break_minutes: 0, break_start: 
 const toMin = (v: string) => (v ? +v.slice(0, 2) * 60 + +v.slice(3, 5) : 0);
 const fromMin = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const span = (a: string, b: string) => (toMin(b) - toMin(a) + 1440) % 1440;
+/** Minutes as hours, at most 2 decimals: 410 -> 6.83, 660 -> 11. */
+const toHours = (m: number) => Math.round((m / 60) * 100) / 100;
 const hrs = (m: number) => `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} m` : ""}`;
 /** A fixed break's minutes are its window's length. */
 const sesMinutes = (x: OwnBreak) =>(x.break_kind === "fixed" ? span(x.break_start, x.break_end) : x.break_kind === "flexible" ? x.break_minutes : 0);
@@ -169,7 +171,7 @@ function TimesForm({ t, set, error, branchIds = [] }: { t: Times; set: (t: Times
   // Stored in minutes, entered in hours.
   const hours = (k: string, label: string) => (
     <Field label={label} name={k} error={error}>
-      <input type="number" step={0.5} min={0} value={t[k] / 60} onChange={(e) => f(k)(Math.round(Number(e.target.value) * 60))} />
+      <input type="number" step={0.5} min={0} value={toHours(t[k])} onChange={(e) => f(k)(Math.round(Number(e.target.value) * 60))} />
     </Field>
   );
   // The full-day break: none, the shift's own (like a half-day session's), or break templates.
@@ -201,7 +203,7 @@ function TimesForm({ t, set, error, branchIds = [] }: { t: Times; set: (t: Times
           {time("start_time", "Start")}
           {time("end_time", t.is_night ? "End (next day)" : "End")}
           <Field label="Full day hours" name="required_minutes" error={error}>
-            <input type="number" step={0.5} min={0.5} value={t.required_minutes / 60} onChange={(e) => set({ ...t, required_minutes: Math.round(Number(e.target.value) * 60) })} />
+            <input type="number" step={0.5} min={0.5} value={toHours(t.required_minutes)} onChange={(e) => set({ ...t, required_minutes: Math.round(Number(e.target.value) * 60) })} />
           </Field>
           {t.is_night && (
             <Field label="Attendance date" name="night_date_rule" error={error}>
@@ -305,7 +307,7 @@ export default function Shifts() {
             { h: "Branch", c: (s) => bname(s.branch_ids) },
             { h: "Kind", c: (s) => kindLabel(s.current?.kind) },
             { h: "Times", c: (s) => (s.current ? `${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}${s.current.is_night ? " (+1d)" : ""}` : "—") },
-            { h: "Hours", c: (s) => (s.current ? `${s.current.required_minutes / 60} h` : "—") },
+            { h: "Hours", c: (s) => (s.current ? `${toHours(s.current.required_minutes)} h` : "—") },
             { h: "Break", c: (s) => breakCell(s.current) },
             { h: "State", c: (s) => <Pill value={s.state} />, filter: ["active"] },
           ]}

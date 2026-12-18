@@ -169,6 +169,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/employee-imports/{id}", get(imports::get))
         .route("/v1/employee-imports/{id}/errors", get(imports::errors))
         .route("/v1/files/import-errors/{token}", get(imports::errors_file))
+        .route("/v1/vendor/dashboard", get(vendor::dashboard))
         .route("/v1/vendor/organisations", get(vendor::list).post(vendor::create))
         .route("/v1/vendor/organisations/{id}", patch(vendor::patch))
         .route("/v1/vendor/organisations/{id}/suspend", post(vendor::suspend))

@@ -302,6 +302,92 @@ pub async fn list(mut v: Vendor) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "items": items })))
 }
 
+/// Operator dashboard: customer, usage and plan figures across every organisation.
+/// Runs as `app_vendor` — platform tables only (organisations, plans, the employee-count function).
+/// Per-organisation operational health (devices, outbox, punch activity) needs definer functions
+/// granted to `app_vendor`; it is not read here.
+pub async fn dashboard(mut v: Vendor) -> ApiResult<Json<Value>> {
+    // Customer counts and licensed capacity, in one pass.
+    let summary: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+            'orgs_total', count(*),
+            'orgs_active', count(*) FILTER (WHERE state = 'active'),
+            'orgs_suspended', count(*) FILTER (WHERE state = 'suspended'),
+            'orgs_new_this_month', count(*) FILTER (WHERE created_at >= date_trunc('month', now())),
+            'licensed', coalesce(sum(employee_limit), 0))
+         FROM app.organisations",
+    )
+    .fetch_one(&mut *v.tx)
+    .await?;
+
+    let employees_total: i64 = sqlx::query_scalar("SELECT coalesce(sum(employees), 0)::bigint FROM app.org_employee_counts()")
+        .fetch_one(&mut *v.tx)
+        .await?;
+
+    // Organisations at or near their employee limit (usage vs plan).
+    let limits: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('count', count(*), 'items',
+            coalesce(jsonb_agg(jsonb_build_object(
+                'id', id, 'short_code', short_code, 'name', name,
+                'employees', employees, 'limit', employee_limit, 'behaviour', limit_behaviour, 'pct', pct
+            ) ORDER BY pct DESC), '[]'))
+         FROM (
+            SELECT o.id, o.short_code, o.name, coalesce(c.employees, 0) employees,
+                   o.employee_limit, o.limit_behaviour,
+                   round(coalesce(c.employees, 0)::numeric * 100 / nullif(o.employee_limit, 0), 0) pct
+            FROM app.organisations o
+            LEFT JOIN app.org_employee_counts() c ON c.org_id = o.id
+            WHERE o.state = 'active' AND coalesce(c.employees, 0)::numeric >= o.employee_limit * 0.9
+         ) t",
+    )
+    .fetch_one(&mut *v.tx)
+    .await?;
+
+    // Plan mix: active organisations and their headcount per plan.
+    let plans: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object(
+            'code', code, 'name', name, 'orgs', orgs, 'employees', employees
+         ) ORDER BY orgs DESC), '[]')
+         FROM (
+            SELECT p.code, p.name, count(o.id) orgs, coalesce(sum(c.employees), 0) employees
+            FROM app.plans p
+            LEFT JOIN app.organisations o ON o.plan_id = p.id AND o.state = 'active'
+            LEFT JOIN app.org_employee_counts() c ON c.org_id = o.id
+            GROUP BY p.code, p.name
+            HAVING count(o.id) > 0
+         ) t",
+    )
+    .fetch_one(&mut *v.tx)
+    .await?;
+
+    // Most recently provisioned organisations (onboarding view).
+    let recent: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(x ORDER BY ca DESC), '[]')
+         FROM (
+            SELECT jsonb_build_object(
+                'id', o.id, 'short_code', o.short_code, 'name', o.name, 'plan', p.name,
+                'state', o.state, 'employees', coalesce(c.employees, 0), 'created_at', o.created_at
+            ) x, o.created_at ca
+            FROM app.organisations o
+            JOIN app.plans p ON p.id = o.plan_id
+            LEFT JOIN app.org_employee_counts() c ON c.org_id = o.id
+            ORDER BY o.created_at DESC
+            LIMIT 8
+         ) t",
+    )
+    .fetch_one(&mut *v.tx)
+    .await?;
+
+    v.tx.commit().await?;
+    Ok(Json(json!({
+        "summary": summary,
+        "employees_total": employees_total,
+        "limits": limits,
+        "plans": plans,
+        "recent": recent,
+    })))
+}
+
 /// Locks the organisation and checks If-Match.
 async fn locked(v: &mut Vendor, id: Uuid, headers: &HeaderMap) -> ApiResult<Value> {
     let expected = if_match(headers)?;

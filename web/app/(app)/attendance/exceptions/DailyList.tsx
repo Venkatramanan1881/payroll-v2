@@ -2,7 +2,7 @@
 /**
  * Daily attendance list: the day's exceptions as the "DD.MM.YYYY ATTENDANCE" list sent round on WhatsApp,
  * grouped Branch -> Department -> status -> names. It follows the review choices on screen (before Submit too):
- * an absentee marked Present drops out, Informed / Uninformed leave go to their groups. Copy as text, PDF or Excel.
+ * an absentee marked Present or a late / early day given a Permission drops out, Informed / Uninformed leave go to their groups. Copy as text, PDF or Excel.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Button, Card } from "@/components/ui";
@@ -34,6 +34,8 @@ const ORDER = Object.keys(CATS) as Cat[];
 export function catOf(i: ListItem, outcome: string): Cat | null {
   if (outcome === "informed_leave") return "informed";
   if (outcome === "uninformed_leave") return "uninformed";
+  // A permission covers the late check-in or early check-out: not listed.
+  if (outcome === "permission") return null;
   if (i.kind === "absent") return null; // marked present
   if (i.kind === "late_early") {
     const late = i.late_minutes > 0 || i.late_mark;
@@ -219,7 +221,7 @@ export function DailyList({ date, branchId, outcome, version }: {
       }
     >
       <div className="stack">
-        <p className="muted small">Follows the choices above, saved or not: absentees marked Present are left out. Late and early check-ins are listed whatever their review outcome.</p>
+        <p className="muted small">Follows the choices above, saved or not: absentees marked Present and late or early check-ins given a Permission are left out.</p>
         <div className="seg" role="group" aria-label="Statuses in the list">
           <label className={`seg-opt${allCats ? " on" : ""}`}>
             <input type="checkbox" checked={allCats} onChange={() => setInclude(allCats ? new Set() : new Set(ORDER))} /> All

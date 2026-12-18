@@ -2,7 +2,7 @@
 import { useApi, useCan } from "./hooks";
 import type { Opt } from "@/components/ui";
 
-type Item = { id: string; code?: string; short_code?: string; name?: string; state?: string };
+type Item = { id: string; code?: string; short_code?: string; name?: string; state?: string; department_id?: string | null };
 
 const label = (i: Item) => [i.short_code ?? i.code, i.name].filter(Boolean).join(" · ");
 
@@ -55,8 +55,8 @@ export function useShifts() {
   return { ...r, options: (r.data?.items ?? []).map((i) => ({ value: i.id, label: label(i) })) as Opt[] };
 }
 
-/** Employees matching q, as options (first page only). */
-export function useEmployeeOptions(q?: string) {
-  const r = useApi<{ items: { id: string; employee_code: string; full_name: string }[] }>("/employees", { q, limit: 50 });
+/** Employees matching q, as options (first page only); `filters` narrow the list (e.g. department_id). */
+export function useEmployeeOptions(q?: string, filters?: Record<string, string | undefined>) {
+  const r = useApi<{ items: { id: string; employee_code: string; full_name: string }[] }>("/employees", { q, limit: 50, ...filters });
   return { ...r, options: (r.data?.items ?? []).map((e) => ({ value: e.id, label: `${e.employee_code} · ${e.full_name}` })) as Opt[] };
 }

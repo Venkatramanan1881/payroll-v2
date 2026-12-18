@@ -28,7 +28,18 @@ export function JobFields({ value, onChange, error, prefix, required = [] }: { v
   const contractors = useContractors();
   const groups = usePayrollGroups();
   const [q, setQ] = useState("");
-  const managers = useEmployeeOptions(q);
+  const department = (value.department_id as string) || undefined;
+  // Reporting manager: people in the chosen department; typing a name searches everyone.
+  const managers = useEmployeeOptions(q, q.trim() ? undefined : { department_id: department });
+  // Designation: those of the chosen department, plus those not tied to any department.
+  const desigOptions = (desigs.data?.items ?? [])
+    .filter((d) => !d.department_id || d.department_id === department)
+    .map((d) => ({ value: d.id, label: d.name ?? d.id }));
+  const pickDepartment = (v: string) => {
+    onChange("department_id", v || null);
+    const cur = (desigs.data?.items ?? []).find((d) => d.id === value.designation_id);
+    if (cur?.department_id && cur.department_id !== v) onChange("designation_id", null);
+  };
   const sel = (k: string, label: string, options: { value: string; label: string }[], optional = false) => (
     <Field label={label} name={prefix + k} error={error} required={req(k)}>
       <Select value={(value[k] as string) ?? ""} onChange={(v) => onChange(k, v || null)} options={options} placeholder={optional && !req(k) ? "— None —" : "Choose…"} />
@@ -40,13 +51,19 @@ export function JobFields({ value, onChange, error, prefix, required = [] }: { v
       {chosen && <Field label="Allowed branches" name={prefix + "allowed_branch_ids"} error={error}>
         <MultiSelect options={branches.options} value={(value.allowed_branch_ids as string[]) ?? []} onChange={(v) => onChange("allowed_branch_ids", v)} placeholder="Choose…" />
       </Field>}
-      {sel("department_id", "Department", depts.options)}
-      {sel("designation_id", "Designation", desigs.options, true)}
+      <Field label="Department" name={prefix + "department_id"} error={error} required={req("department_id")}>
+        <Select value={department ?? ""} onChange={pickDepartment} options={depts.options} placeholder="Choose…" />
+      </Field>
+      <Field label="Designation" name={prefix + "designation_id"} error={error} required={req("designation_id")}>
+        <Select value={(value.designation_id as string) ?? ""} onChange={(v) => onChange("designation_id", v || null)} options={desigOptions}
+          placeholder={!department ? "Choose a department first" : req("designation_id") ? "Choose…" : "— None —"} />
+      </Field>
       {sel("category_id", "Category", cats.options)}
       {sel("employee_type_id", "Employee type", types.options)}
       {sel("contractor_id", "Contractor", contractors.options, true)}
       {sel("payroll_group_id", "Payroll group", groups.options)}
-      <Field label="Reporting manager" name={prefix + "reporting_manager_id"} error={error} required={req("reporting_manager_id")}>
+      <Field label="Reporting manager" name={prefix + "reporting_manager_id"} error={error} required={req("reporting_manager_id")}
+        hint={department ? "Shows this department. Type a name to search everyone." : undefined}>
         <Select
           value={(value.reporting_manager_id as string) ?? ""}
           onChange={(v) => onChange("reporting_manager_id", v || null)}

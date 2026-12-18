@@ -118,7 +118,7 @@ export default function NewEmployee() {
           )}
         </Section>
         <Section title="Job & organisation" desc="Where the employee works, who they report to and how they are paid.">
-          <JobFields value={job} onChange={(k, v) => setJob({ ...job, [k]: v })} error={err} prefix="job." required={[...JOB_REQUIRED, ...extra]} />
+          <JobFields value={job} onChange={(k, v) => setJob((j) => ({ ...j, [k]: v }))} error={err} prefix="job." required={[...JOB_REQUIRED, ...extra]} />
         </Section>
         <div className="form-foot">
           <span className="muted small">

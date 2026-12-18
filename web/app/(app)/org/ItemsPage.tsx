@@ -1,6 +1,6 @@
 "use client";
 import { ReactNode, useState } from "react";
-import { Button, Card, Code, ErrorBox, Field, Modal, PhoneInput, Pill, ReasonDialog, Table, TabTools } from "@/components/ui";
+import { Button, Card, Code, ErrorBox, Field, Modal, PhoneInput, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi, useCan } from "@/lib/hooks";
 
@@ -26,7 +26,8 @@ export function ItemsPage({
   path: string;
   codeKey?: string;
   codeLabel?: string;
-  extra?: { key: string; label: string; hint?: string }[];
+  /** With `options` the field is a dropdown (its value an id, shown by its label; blank allowed). */
+  extra?: { key: string; label: string; hint?: string; options?: { value: string; label: string }[]; blank?: string }[];
   defaults?: Record<string, string>;
   manage: string;
   noun: string;
@@ -105,7 +106,10 @@ export function ItemsPage({
           cols={[
             ...(hideCode ? [] : [{ h: codeLabel, c: (i: Item) => <Code>{i[codeKey]}</Code> }]),
             { h: "Name", c: (i) => i.name },
-            ...extra.map((e) => ({ h: e.label, c: (i: Item) => i[e.key] ?? <span className="muted">—</span> })),
+            ...extra.map((e) => ({
+              h: e.label,
+              c: (i: Item) => (e.options ? e.options.find((o) => o.value === i[e.key])?.label : i[e.key]) ?? <span className="muted">{e.blank ?? "—"}</span>,
+            })),
             ...columns,
             { h: "State", c: (i) => <Pill value={i.state} />, filter: ["active"] },
             {
@@ -141,15 +145,21 @@ export function ItemsPage({
         }
       >
         <div className="grid2">
-          {keys.map((k) => (
-            <Field key={k} label={labels[k]} name={k} error={act.error} hint={extra.find((e) => e.key === k)?.hint}>
-              {k.endsWith("phone") ? (
-                <PhoneInput value={form[k]} onChange={(v) => setForm({ ...form, [k]: v })} />
-              ) : (
-                <input value={form[k] ?? ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
-              )}
-            </Field>
-          ))}
+          {keys.map((k) => {
+            const ex = extra.find((e) => e.key === k);
+            return (
+              <Field key={k} label={labels[k]} name={k} error={act.error} hint={ex?.hint}>
+                {ex?.options ? (
+                  <Select value={form[k] ?? ""} onChange={(v) => setForm({ ...form, [k]: v })}
+                    options={ex.options} placeholder={ex.blank ?? "— None —"} />
+                ) : k.endsWith("phone") ? (
+                  <PhoneInput value={form[k]} onChange={(v) => setForm({ ...form, [k]: v })} />
+                ) : (
+                  <input value={form[k] ?? ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+                )}
+              </Field>
+            );
+          })}
         </div>
         <ErrorBox error={act.error} fields={keys} />
       </Modal>

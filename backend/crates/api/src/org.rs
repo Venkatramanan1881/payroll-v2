@@ -50,7 +50,9 @@ fn list_kind(list: &str) -> ApiResult<Kind> {
         "exit-reasons" => ("exit_reasons", "exit_reason"),
         _ => return Err(AppError::not_found().into()),
     };
-    Ok(Kind { table, target, manage: "org.lists.manage", code: "code", named: true, extra: &[] })
+    // A designation may belong to one department (blank = every department).
+    let extra: &'static [&'static str] = if table == "designations" { &["department_id"] } else { &[] };
+    Ok(Kind { table, target, manage: "org.lists.manage", code: "code", named: true, extra })
 }
 
 fn can_view(ctx: &Ctx, manage: &str) -> ApiResult<()> {
@@ -126,6 +128,22 @@ fn fields(k: &Kind, raw: Value, creating: bool) -> ApiResult<Map<String, Value>>
     if errs.is_empty() { Ok(out) } else { Err(AppError::validation(errs).into()) }
 }
 
+/// Extra keys ending in `_id` hold the id of another row (cast to uuid when written).
+fn is_ref(key: &str) -> bool {
+    key.ends_with("_id")
+}
+
+/// A department picked for a designation must exist in this organisation.
+async fn check_refs(tx: &mut Tx, f: &Map<String, Value>) -> ApiResult<()> {
+    let Some(id) = f.get("department_id").and_then(Value::as_str) else { return Ok(()) };
+    let id = Uuid::parse_str(id).map_err(|_| AppError::validation(vec![FieldError::new("department_id", "invalid_value", "Not a valid department")]))?;
+    let found: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.departments WHERE id = $1)")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if found { Ok(()) } else { Err(AppError::validation(vec![FieldError::new("department_id", "not_found", "Department not found")]).into()) }
+}
+
 async fn check_time_zone(tx: &mut Tx, f: &Map<String, Value>) -> ApiResult<()> {
     let Some(tz) = f.get("time_zone").and_then(Value::as_str) else { return Ok(()) };
     let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
@@ -188,13 +206,17 @@ async fn create(mut ctx: Ctx, k: &Kind, headers: HeaderMap, raw: Value, route: &
         f.entry("time_zone").or_insert(json!("Asia/Kolkata")); // AC-OR-01.1
     }
     check_time_zone(&mut ctx.tx, &f).await?;
+    check_refs(&mut ctx.tx, &f).await?;
     let mut qb = QueryBuilder::new(format!("INSERT INTO app.{} (org_id", k.table));
     for key in f.keys() {
         qb.push(", ").push(key); // keys were checked against the kind's fixed list
     }
     qb.push(") VALUES (").push_bind(ctx.org_id);
-    for v in f.values() {
+    for (key, v) in &f {
         qb.push(", ").push_bind(v.as_str().map(str::to_string));
+        if is_ref(key) {
+            qb.push("::uuid");
+        }
     }
     qb.push(") RETURNING id");
     let id: Uuid = qb.build_query_scalar().fetch_one(&mut *ctx.tx).await?;
@@ -210,10 +232,14 @@ pub(crate) async fn patch(mut ctx: Ctx, k: &Kind, id: Uuid, headers: HeaderMap, 
     let expected = if_match(&headers)?;
     let f = fields(k, raw, false)?;
     check_time_zone(&mut ctx.tx, &f).await?;
+    check_refs(&mut ctx.tx, &f).await?;
     let old = lock(&mut ctx.tx, k.table, id, expected).await?;
     let mut qb = QueryBuilder::new(format!("UPDATE app.{} SET row_version = row_version + 1", k.table));
     for (key, v) in &f {
         qb.push(format!(", {key} = ")).push_bind(v.as_str().map(str::to_string));
+        if is_ref(key) {
+            qb.push("::uuid");
+        }
     }
     qb.push(" WHERE id = ").push_bind(id);
     qb.build().execute(&mut *ctx.tx).await?;

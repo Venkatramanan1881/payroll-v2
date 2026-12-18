@@ -146,7 +146,7 @@ export function JobTab({ e, reload }: P) {
           </Field>
         </div>
         <p className="muted small">Change only the fields that move; the rest stay as they are.</p>
-        <JobFields value={{ ...jobIds(e.job), ...changes }} onChange={(k, v) => setChanges({ ...changes, [k]: v })} error={act.error} prefix="changes." />
+        <JobFields value={{ ...jobIds(e.job), ...changes }} onChange={(k, v) => setChanges((c) => ({ ...c, [k]: v }))} error={act.error} prefix="changes." />
         <ErrorBox error={act.error} fields={["effective_from", "reason", ...act.error?.errors.map((x) => x.field).filter((f) => f.startsWith("changes.")) ?? []]} />
         {done && (
           <div className="note">
@@ -529,7 +529,7 @@ export function RejoinTab({ e, reload }: P) {
           <input value={f.reason} onChange={(x) => setF({ ...f, reason: x.target.value })} />
         </Field>
       </div>
-      <JobFields value={job} onChange={(k, v) => setJob({ ...job, [k]: v })} error={act.error} prefix="job." required={JOB_REQUIRED} />
+      <JobFields value={job} onChange={(k, v) => setJob((j) => ({ ...j, [k]: v }))} error={act.error} prefix="job." required={JOB_REQUIRED} />
       <ErrorBox error={act.error} fields={["joining_date", "initial_status", "probation_end_date", "mobile", "reason"]} />
     </Card>
   );

@@ -69,9 +69,6 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 .crumb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; overflow: hidden; }
 .crumb span { color: var(--muted); }
 .top-tabs { flex: 1; min-width: 0; align-self: stretch; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-.top-tabs a { display: flex; align-items: center; padding: 0 12px; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; border-bottom: 2px solid transparent; }
-.top-tabs a:hover { color: var(--text); opacity: 1; }
-.top-tabs a.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
 .crumb b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn { position: relative; width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; border: 0;
   background: transparent; color: var(--muted); cursor: pointer; flex: none; }
@@ -559,7 +556,7 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .tab-tools .tbl-actions .btn { height: 38px; width: 38px; padding: 0; justify-content: center; }
 .tab-tools .tbl-actions .lbl { display: none; }
 .tab-tools .cols-menu { top: calc(100% + 6px); }
-.tab-tools > .list-tabs > .tabs, .tab-tools > .list-tabs > .seg { flex: none; min-width: 0; margin-right: auto; }
+.tab-tools > .list-tabs > .tabs, .tab-tools > .list-tabs > .goo { flex: none; min-width: 0; margin-right: auto; }
 .req { color: var(--bad); font-weight: 600; }
 .profile-grid .card-head { min-height: 64px; }
 
@@ -584,9 +581,9 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .tab-row.split .tab-tools .search { margin-left: auto; }
 .tab-row.split .tab-tools .tbl-actions { margin-left: auto; }
 .tab-row.split .tab-tools .search ~ .tbl-actions { margin-left: 0; }
-.tab-row.split .tab-tools > .filters > :not(.btn):not(.check):not(.dr):not(.seg):not(.tabs) { flex: 1 1 110px; min-width: 100px; max-width: 200px; }
+.tab-row.split .tab-tools > .filters > :not(.btn):not(.check):not(.dr):not(.goo):not(.tabs) { flex: 1 1 110px; min-width: 100px; max-width: 200px; }
 .tab-row.split .tab-tools .search { flex: 0 1 180px; min-width: 140px; }
-.tab-tools > .filters > .tabs, .tab-tools > .filters > .seg { flex: none; min-width: 0; } .tab-tools .tabs button { white-space: nowrap; }
+.tab-tools > .filters > .tabs, .tab-tools > .filters > .goo { flex: none; min-width: 0; } .tab-tools .tabs button { white-space: nowrap; }
 
 /* Roster grid cells */
 .rcell { min-width: 84px; border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; font-size: 12px; line-height: 1.3; text-align: left; }
@@ -696,24 +693,29 @@ td:hover > .rcell { border-color: var(--accent); }
 @media (max-width: 720px) { .gs { width: 150px; } .gs-field kbd { display: none; } }
 
 /* Segmented tabs (components/SegTabs.tsx): a track whose highlight slides to the selected tab. */
-.seg { display: inline-block; max-width: 100%; }
-.seg-track { position: relative; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 12px; background: var(--input); }
-.seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: 9px; background: var(--card);
-  box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px var(--border); pointer-events: none; }
-.seg-thumb.moves { transition: transform .28s cubic-bezier(.3,.7,.2,1), width .28s cubic-bezier(.3,.7,.2,1); }
-@media (prefers-reduced-motion: reduce) { .seg-thumb.moves { transition: none; } }
-.seg-item { all: unset; box-sizing: border-box; position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 7px 14px; border-radius: 9px; cursor: pointer; white-space: nowrap; font-size: 12.5px; line-height: 16px; font-weight: 500;
-  color: var(--muted); transition: color .2s; }
-.seg-item:hover { color: var(--text); text-decoration: none; }
-.seg-item[data-active="true"] { color: var(--text); }
-.seg-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Gooey tabs (components/SegTabs.tsx): a tile per tab; the selected one holds an accent drop that stretches
+   across like liquid when the selection moves (lead drop fast, trail drop slow, joined by an SVG goo filter). */
+.goo { display: inline-block; max-width: 100%; }
+.goo-track { position: relative; display: flex; align-items: center; gap: 6px; isolation: isolate; }
+.goo-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.goo-tile { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 10px; background: var(--input); pointer-events: none; }
+.goo-drops { position: absolute; inset: 0; pointer-events: none; }
+.goo-drop { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 10px; background: var(--accent); }
+.goo-drops.moves .goo-drop.lead { transition: transform .34s cubic-bezier(.3,.7,.2,1), width .34s cubic-bezier(.3,.7,.2,1); }
+.goo-drops.moves .goo-drop.trail { transition: transform .62s cubic-bezier(.6,0,.2,1), width .62s cubic-bezier(.6,0,.2,1); }
+@media (prefers-reduced-motion: reduce) { .goo-drops.moves .goo-drop { transition: none; } }
+.goo-item { all: unset; box-sizing: border-box; position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 16px; border-radius: 10px; cursor: pointer; white-space: nowrap; font-size: 12.5px; line-height: 16px; font-weight: 500;
+  color: var(--muted); transition: color .3s, background-color .2s; }
+.goo-item:hover { color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); text-decoration: none; }
+.goo-item[data-active="true"] { color: var(--on-accent, #fff); background: none; transition: color .3s .12s; }
+.goo-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Top bar: the section's pages; scrolls sideways only when the bar can't fit them. */
 .top-tabs { flex: 1; min-width: 0; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; }
-.top-tabs .seg { flex: none; }
-.auth-box .seg { display: flex; width: 100%; }
-.auth-box .seg-track { flex: 1; }
-.auth-box .seg-item { flex: 1; }
+.top-tabs .goo { flex: none; }
+.auth-box .goo { display: flex; width: 100%; }
+.auth-box .goo-track { flex: 1; }
+.auth-box .goo-item { flex: 1; }
 
 /* Date range picker (components/DateRange.tsx): presets, then two months. */
 .dr { position: relative; flex: none; }

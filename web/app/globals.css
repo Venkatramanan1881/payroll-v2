@@ -188,6 +188,19 @@ textarea { resize: vertical; }
 .tbl-bar .search { flex: 1 1 220px; max-width: 320px; }
 .tbl-bar .search input { min-height: 36px; padding-top: 6px; padding-bottom: 6px; }
 .tbl-bar .btn { height: 34px; font-size: 12px; padding: 0 12px; }
+/* Search as an icon that opens into a box (SearchToggle in components/ui.tsx). */
+.search-x { position: relative; flex: none; display: flex; align-items: center; min-width: 38px; height: 38px; }
+.search-x > input { width: 0; min-width: 0; height: 38px; min-height: 38px; padding: 0; border-color: transparent; opacity: 0; pointer-events: none;
+  transition: width .25s ease, padding .25s ease, opacity .2s; }
+.search-x.open > input { width: 230px; padding: 0 32px 0 36px; opacity: 1; pointer-events: auto; }
+.search-x > .search-x-btn { position: absolute; left: 0; top: 0; z-index: 1; width: 38px; height: 38px; padding: 0; }
+.search-x.open > .search-x-btn { border-color: transparent; background: transparent; box-shadow: none; color: var(--muted); }
+.search-x-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 28px; height: 28px;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.search-x-clear:hover { background: var(--tint); color: var(--text); }
+.search-x-clear .ms { font-size: 18px; }
+.tbl-bar .search-x .btn { height: 38px; padding: 0; }
+.set-find { display: flex; }
 .cols-menu { right: 0; width: 210px; max-height: 300px; overflow: auto; }
 .cols-menu label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 12px; color: var(--label); cursor: pointer; }
 .cols-menu label:hover { background: var(--input); }
@@ -536,10 +549,14 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .tab-tools { display: flex; flex: 1 1 320px; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 14px 8px; min-width: 0; }
 .tab-tools:empty { display: none; }
 .tab-tools > .filters { display: contents; }
-.tab-tools > .filters > * { width: auto; min-width: 115px; flex: 0 1 126px; margin: 0; }
+.tab-tools > .filters > * { width: auto; min-width: 115px; max-width: 280px; flex: 0 0 auto; margin: 0; }
 .tab-tools > .filters > .btn, .tab-tools > .filters > .check { min-width: 0; flex: none; }
 .tab-tools > .filters > .dr { flex: none; min-width: 0; }
 .tab-tools .search { order: 99; flex: 0 1 180px; min-width: 150px; }
+/* A date in a filter row: wide enough for the whole DD-MM-YYYY beside the calendar button. */
+.tab-tools .field:has(> .dt), .tab-tools .field:has(> * > .dt) { min-width: 150px; }
+.tab-tools .dt > input { min-width: 150px; }
+.tab-tools .search-x { order: 99; }
 .tab-tools input, .tab-tools .dd-btn { min-height: 38px; }
 .tab-tools .field { position: relative; gap: 0; }
 .tab-tools .field > span { position: absolute; top: -8px; left: 9px; z-index: 1; padding: 0 5px; border-radius: 4px; font-size: 10.5px; line-height: 15px;
@@ -547,7 +564,7 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .tab-tools .field > small.muted { display: none; }
 @media (max-width: 767px) {
   .tab-tools { margin-left: 0; width: 100%; justify-content: stretch; }
-  .tab-tools > .filters > *, .tab-tools > .search { flex: 1 1 100%; }
+  .tab-tools > .filters > *, .tab-tools > .search { flex: 1 1 100%; max-width: none !important; }
 }
 .tbl-bar:empty { display: none; }
 .tbl-tools { display: contents; }
@@ -578,10 +595,10 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .form-grid input:not([type="checkbox"]), .form-grid .dd-btn, .form-grid .phone { height: 40px; min-height: 40px; box-sizing: border-box; }
 .tab-row.split .tab-tools { flex-basis: 100%; justify-content: flex-start; }
 .tab-row.split.merged .tab-tools { flex: 1 1 0; }
-.tab-row.split .tab-tools .search { margin-left: auto; }
+.tab-row.split .tab-tools .search, .tab-row.split .tab-tools .search-x { margin-left: auto; }
 .tab-row.split .tab-tools .tbl-actions { margin-left: auto; }
-.tab-row.split .tab-tools .search ~ .tbl-actions { margin-left: 0; }
-.tab-row.split .tab-tools > .filters > :not(.btn):not(.check):not(.dr):not(.goo):not(.tabs) { flex: 1 1 110px; min-width: 100px; max-width: 200px; }
+.tab-row.split .tab-tools .search ~ .tbl-actions, .tab-row.split .tab-tools .search-x ~ .tbl-actions { margin-left: 0; }
+.tab-row.split .tab-tools > .filters > :not(.btn):not(.check):not(.dr):not(.goo):not(.tabs) { flex: 0 0 auto; min-width: 100px; max-width: 280px; }
 .tab-row.split .tab-tools .search { flex: 0 1 180px; min-width: 140px; }
 .tab-tools > .filters > .tabs, .tab-tools > .filters > .goo { flex: none; min-width: 0; } .tab-tools .tabs button { white-space: nowrap; }
 

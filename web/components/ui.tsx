@@ -920,10 +920,7 @@ export function Table<T>({ rows, cols, onRow, empty, name, search = true, export
           {/* Search, Columns and Export go to the tab row with the page filters (TabTools); here only inside a modal. */}
           <TabTools className="tbl-tools" claim="table">
             {search && (
-              <div className="search with-icon">
-                <Icon name="search" />
-                <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Search records…" aria-label="Search this table" />
-              </div>
+              <SearchToggle value={q} onChange={(v) => { setQ(v); setPage(1); }} label="Search this table" />
             )}
             <div className="row tbl-actions">
               {filtered && <Button icon="filter_alt_off" onClick={() => { setFilters({}); setQ(""); setPage(1); }} title="Clear all filters"><span className="lbl">Clear filters</span></Button>}
@@ -1154,4 +1151,33 @@ export function Kpi({ l, v, i, href, loading, sub }: { l: string; v: React.React
     </div>
   );
   return href ? <Link href={href} style={{ color: "inherit", textDecoration: "none" }}>{body}</Link> : body;
+}
+
+/** A search that is just an icon until clicked; it then opens into a box. It stays open while it holds text;
+ *  Escape clears and closes it. */
+export function SearchToggle({ value, onChange, placeholder = "Search records…", label = "Search", className = "" }: {
+  value: string; onChange: (v: string) => void; placeholder?: string; label?: string; className?: string;
+}) {
+  const [open, setOpen] = useState(!!value);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (value) setOpen(true); }, [value]);
+  const show = () => { setOpen(true); requestAnimationFrame(() => input.current?.focus()); };
+  return (
+    <div className={`search-x${open ? " open" : ""}${className ? ` ${className}` : ""}`}>
+      <button type="button" className="btn icon search-x-btn" aria-label={label} title={label} aria-expanded={open}
+        onMouseDown={(e) => { if (open) e.preventDefault(); }} onClick={show}>
+        <Icon name="search" />
+      </button>
+      <input ref={input} type="text" value={value} placeholder={placeholder} aria-label={label} tabIndex={open ? 0 : -1}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={() => { if (!value) setOpen(false); }}
+        onKeyDown={(e) => { if (e.key === "Escape") { onChange(""); setOpen(false); input.current?.blur(); } }} />
+      {open && value && (
+        <button type="button" className="search-x-clear" aria-label="Clear search" title="Clear search"
+          onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(""); input.current?.focus(); }}>
+          <Icon name="close" />
+        </button>
+      )}
+    </div>
+  );
 }

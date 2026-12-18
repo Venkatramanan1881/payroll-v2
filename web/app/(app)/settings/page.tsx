@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Icon, PageHead } from "@/components/ui";
+import { Icon, PageHead, SearchToggle } from "@/components/ui";
 import { useAccess, useApi, useCan } from "@/lib/hooks";
 
 type Items = { items: { state?: string }[] };
@@ -135,10 +135,9 @@ export default function SettingsHome() {
           </div>
         </div>
 
-        <label className="set-search">
-          <Icon name="search" />
-          <input type="search" placeholder="Search settings" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search settings" />
-        </label>
+        <div className="set-find">
+          <SearchToggle value={q} onChange={setQ} placeholder="Search settings" label="Search settings" />
+        </div>
 
         {rows.map((row) => (
           <div key={row.map((g) => g.title).join()} className="svc-row">

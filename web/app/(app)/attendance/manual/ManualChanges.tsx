@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, Modal, Select, Table, TabTools, useDraft } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, fmtDate, fmtTime, Modal, Select, SearchToggle, Table, TabTools, useDraft } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches } from "@/lib/lookups";
@@ -142,7 +142,7 @@ function NewEntry({ date: day, branch: at, onClose, onDone }: { date?: string; b
         <ErrorBox error={sheet.error ?? act.error} fields={["reason"]} />
         {branch ? (
           <>
-            <input placeholder="Search employee" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 280 }} />
+            <SearchToggle value={q} onChange={setQ} placeholder="Search employee" label="Search employee" />
             <Table
               rows={rows}
               empty="No employees placed at this branch on this date."

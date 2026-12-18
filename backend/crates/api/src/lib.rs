@@ -15,6 +15,7 @@ pub mod employees;
 pub mod error;
 pub mod explorer;
 pub mod fences;
+pub mod firebase;
 pub mod holidays;
 pub mod imports;
 pub mod job_changes;
@@ -58,6 +59,8 @@ pub struct AppState {
     /// SHA-256 of JOBS_TOKEN, the bearer token internal job calls must carry. None = job routes refuse everyone.
     pub jobs_token_hash: Option<std::sync::Arc<[u8]>>,
     pub mailer: mail::Mailer,
+    /// Firebase email sign-in links (FIREBASE_API_KEY); None = employees get our own emailed code.
+    pub email_links: Option<firebase::EmailLinks>,
     /// Web app address for links in emails (APP_BASE_URL), without a trailing slash.
     pub app_url: std::sync::Arc<str>,
     /// Where uploaded files are kept (FILE_DIR). shortcut: local disk until Cloud Storage is set up.
@@ -77,6 +80,7 @@ impl AppState {
             totp_key: totp_key.into(),
             jobs_token_hash: None,
             mailer: mail::Mailer::Off,
+            email_links: None,
             app_url: "".into(),
             files_dir: std::path::Path::new("files").into(),
             limiter: Default::default(),
@@ -85,6 +89,13 @@ impl AppState {
 
     pub fn with_mailer(mut self, mailer: mail::Mailer, app_url: &str) -> Self {
         self.mailer = mailer;
+        self.app_url = app_url.trim_end_matches('/').into();
+        self
+    }
+
+    /// Sign-in links by Firebase; `app_url` is where the links lead back to.
+    pub fn with_email_links(mut self, links: firebase::EmailLinks, app_url: &str) -> Self {
+        self.email_links = Some(links);
         self.app_url = app_url.trim_end_matches('/').into();
         self
     }
@@ -107,6 +118,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/employee/sign-in", post(auth::employee_sign_in))
         .route("/v1/auth/employee/otp/request", post(auth::otp_request))
         .route("/v1/auth/employee/otp/verify", post(auth::otp_verify))
+        .route("/v1/auth/employee/otp/link", post(auth::otp_link))
         .route("/v1/auth/admin/sign-in", post(auth::admin_sign_in))
         .route("/v1/auth/admin/mfa", post(auth::admin_mfa))
         .route("/v1/auth/admin/accept-invite", post(auth::accept_invite))
@@ -301,6 +313,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/org/settings", get(org::settings))
         .route("/v1/org/settings/employee-code/preview", get(org::code_preview))
         .route("/v1/org/settings/{group}", put(org::settings_put))
+        .route("/v1/org/appearance", put(org::appearance_put))
         .route("/v1/org/custom-fields", get(org::custom_fields).post(org::custom_field_create))
         .route("/v1/org/custom-fields/{id}", patch(org::custom_field_patch))
         .route("/v1/org/custom-fields/{id}/deactivate", post(org::custom_field_deactivate))

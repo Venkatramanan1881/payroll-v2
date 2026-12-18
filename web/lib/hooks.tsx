@@ -80,6 +80,8 @@ export type Access = {
   permissions: string[];
   scope: { kind: string; branch_ids: string[]; department_ids: string[] };
   employee_id: string | null;
+  /** The organisation's look, set by an admin; null until one is set. */
+  appearance: { mode: "light" | "dark"; palette: string } | null;
 };
 
 export const AccessContext = createContext<Access | null>(null);

@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { ApiError } from "@/lib/api";
 import { locate } from "@/lib/nav";
-import { GooeyNav } from "./GooeyNav";
+import { SegTabs } from "./SegTabs";
 
 export const Icon = ({ name, fill, size }: { name: string; fill?: boolean; size?: number }) => (
   <span className={`ms${fill ? " fill" : ""}`} style={size ? { fontSize: size } : undefined} aria-hidden>
@@ -628,10 +628,10 @@ export function Pill({ value }: { value?: string | null }) {
 
 export const Code = ({ children }: { children: ReactNode }) => <span className="code">{children}</span>;
 
-/** In-page tabs: Rare UI's gooey nav (components/GooeyNav.tsx), the selected tab lifts out of the bar. */
+/** In-page tabs: our segmented tabs (components/SegTabs.tsx). */
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: string }[] }) {
   return (
-    <GooeyNav tablist size="sm" className="tabs-gooey" items={tabs.map((t) => t.label)}
+    <SegTabs tablist items={tabs.map((t) => t.label)}
       value={Math.max(0, tabs.findIndex((t) => t.value === value))} onChange={(i) => onChange(tabs[i].value)} />
   );
 }

@@ -29,6 +29,7 @@ reqwest.workspace = true
 calamine.workspace = true
 rust_xlsxwriter.workspace = true
 csv.workspace = true
+lettre.workspace = true
 
 [dev-dependencies]
 tower.workspace = true

@@ -1,5 +1,8 @@
-//! Outgoing email through ZeptoMail (DEC-40, CL-01). Bodies never go to logs.
+//! Outgoing email (DEC-40, CL-01): SMTP (Zoho Mail, from noreply@probeyond.in) or ZeptoMail. Bodies never go to logs.
 
+use lettre::message::{header::ContentType, Mailbox};
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +17,8 @@ pub enum Mailer {
     /// Not configured: nothing can be sent, and mail events wait in the outbox.
     Off,
     Zepto { client: reqwest::Client, url: Arc<str>, token: Arc<str>, from: Arc<str> },
+    /// A mailbox's SMTP server, e.g. Zoho Mail (smtp.zoho.in) with an app password.
+    Smtp { transport: AsyncSmtpTransport<Tokio1Executor>, from: Mailbox },
     /// Tests: messages are kept here instead of being sent.
     Memory(Arc<Mutex<Vec<Email>>>),
 }
@@ -29,6 +34,20 @@ impl Mailer {
         Mailer::Zepto { client, url: url.into(), token: token.into(), from: from.into() }
     }
 
+    /// SMTP over TLS: port 465 is TLS from the start, any other port (587) upgrades with STARTTLS.
+    /// `from` may carry a name: "Payroll <noreply@probeyond.in>". The error never contains the password.
+    pub fn smtp(host: &str, port: u16, user: &str, password: &str, from: &str) -> Result<Self, String> {
+        let from: Mailbox = from.parse().map_err(|e| format!("MAIL_FROM is not an address: {e}"))?;
+        let builder = if port == 465 { AsyncSmtpTransport::<Tokio1Executor>::relay(host) } else { AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host) }
+            .map_err(|e| format!("SMTP host {host}: {e}"))?;
+        let transport = builder
+            .port(port)
+            .credentials(Credentials::new(user.to_string(), password.to_string()))
+            .timeout(Some(std::time::Duration::from_secs(15)))
+            .build();
+        Ok(Mailer::Smtp { transport, from })
+    }
+
     pub fn is_on(&self) -> bool {
         !matches!(self, Mailer::Off)
     }
@@ -40,6 +59,17 @@ impl Mailer {
             Mailer::Memory(sent) => {
                 sent.lock().expect("test mailbox").push(e);
                 Ok(())
+            }
+            Mailer::Smtp { transport, from } => {
+                let to: Mailbox = e.to.parse().map_err(|err| format!("not an email address: {err}"))?;
+                let msg = Message::builder()
+                    .from(from.clone())
+                    .to(to)
+                    .subject(e.subject)
+                    .header(ContentType::TEXT_HTML)
+                    .body(e.html)
+                    .map_err(|err| format!("email not built: {err}"))?;
+                transport.send(msg).await.map(|_| ()).map_err(|err| format!("SMTP: {err}"))
             }
             Mailer::Zepto { client, url, token, from } => {
                 let body = serde_json::json!({
@@ -112,6 +142,17 @@ pub fn probation_reminder(name: &str, due: &[(String, String, chrono::NaiveDate)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reaches Zoho over TLS and is turned away at sign-in (wrong password), without panicking.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn smtp_reaches_zoho() {
+        let m = Mailer::smtp("smtp.zoho.in", 465, "noreply@probeyond.in", "not-the-password", "Payroll <noreply@probeyond.in>").unwrap();
+        let err = m.send(Email { to: "nobody@example.test".into(), subject: "test".into(), html: "<p>test</p>".into() }).await.unwrap_err();
+        assert!(err.starts_with("SMTP:"), "{err}");
+        assert!(!err.contains("not-the-password"));
+        println!("{err}");
+    }
 
     #[test]
     fn html_is_escaped() {

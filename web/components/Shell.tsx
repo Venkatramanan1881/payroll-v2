@@ -7,7 +7,7 @@ import { useAccess, useApi, useCan } from "@/lib/hooks";
 import { locate, NAV } from "@/lib/nav";
 import { setTheme as saveTheme } from "@/lib/theme";
 import { GlobalSearch } from "./GlobalSearch";
-import { GooeyNav } from "./GooeyNav";
+import { SegTabs } from "./SegTabs";
 import { Icon } from "./ui";
 
 /** Closes when a click lands outside `ref`, or on Escape. */
@@ -76,7 +76,7 @@ export function ThemeToggle() {
   const flip = () => {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
-    saveTheme(next);
+    saveTheme(next, true);
   };
   return (
     <button className="icon-btn boxed theme-toggle" onClick={flip} aria-label="Toggle light or dark theme" title={theme === "dark" ? "Light theme" : "Dark theme"}>
@@ -94,7 +94,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const here = locate(path);
   const tabs = here?.section.pages.filter((p) => !p.hidden && (!p.perm || can(...p.perm))) ?? [];
   // On narrow screens the top-bar menu scrolls sideways; keep the current page in view.
-  useEffect(() => { document.querySelector('.top-gooey a[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
+  useEffect(() => { document.querySelector('.top-tabs a[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
   const visible = NAV.map((s) => ({ ...s, pages: s.pages.filter((p) => !p.perm || can(...p.perm)) })).filter((s) => s.pages.length);
   const unread = useApi<{ unread_count: number }>("/attendance/me/notifications", { unread: true });
   useEffect(() => {
@@ -167,8 +167,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {/* The section's pages sit in the top bar; a one-page section shows the breadcrumb instead. */}
           {/* A hidden page (an Organisation page opened from a Settings tile) shows "Settings / Page", Settings linking home. */}
           {here && !here.page.hidden && tabs.length > 1 ? (
-            <div className="top-gooey">
-              <GooeyNav aria-label={here.section.label} size="sm" items={tabs.map((p) => ({ label: p.label, href: p.href }))}
+            <div className="top-tabs">
+              <SegTabs aria-label={here.section.label} items={tabs.map((p) => ({ label: p.label, href: p.href }))}
                 value={Math.max(0, tabs.findIndex((p) => p.href === here.page.href))} />
             </div>
           ) : (

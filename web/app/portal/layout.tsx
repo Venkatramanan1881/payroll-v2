@@ -7,6 +7,7 @@ import { api, ApiError, tokens } from "@/lib/api";
 import { Access, AccessContext, useAccess, useApi } from "@/lib/hooks";
 import { AccountMenu, signOut, ThemeToggle } from "@/components/Shell";
 import { ChangePin } from "./ChangePin";
+import { applyOrgLook } from "@/lib/theme";
 
 const NAV = [
   { href: "/portal", label: "Today", icon: "today" },
@@ -25,7 +26,11 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
   const [error, setError] = useState<ApiError | null>(null);
   const load = useCallback(() => {
     setError(null);
-    api<Access>("/me/access").then((a) => (a.user.kind === "employee" ? setAccess(a) : router.replace("/")), setError);
+    api<Access>("/me/access").then((a) => {
+      applyOrgLook(a.appearance);
+      if (a.user.kind === "employee") setAccess(a);
+      else router.replace("/");
+    }, setError);
   }, [router]);
   useEffect(() => {
     if (!tokens.get()) return router.replace("/login");

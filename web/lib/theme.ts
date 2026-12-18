@@ -20,10 +20,28 @@ function save(key: string, value: string) {
   window.dispatchEvent(new Event("themechange"));
 }
 
-/** Sets light/dark on <html data-theme>. */
-export function setTheme(value: Mode) {
+/** Sets light/dark on <html data-theme>. `own`: the person flipped it themselves (top-bar button), so the
+ *  organisation's mode no longer overrides it in this browser. */
+export function setTheme(value: Mode, own = false) {
   document.documentElement.dataset.theme = value;
   save("theme", value);
+  if (own) {
+    try {
+      localStorage.setItem("theme.own", "1");
+    } catch {}
+  }
+}
+
+/** The organisation's appearance (from /me/access), applied for everyone in it. The colour theme always follows
+ *  it; light/dark too, unless this browser's user flipped the top-bar button. */
+export function applyOrgLook(look: { mode: Mode; palette: string } | null | undefined) {
+  if (!look) return;
+  let own = false;
+  try {
+    own = localStorage.getItem("theme.own") === "1";
+  } catch {}
+  if (document.documentElement.dataset.palette !== look.palette) setPalette(look.palette);
+  if (!own && document.documentElement.dataset.theme !== look.mode) setTheme(look.mode);
 }
 
 /** Sets the colour theme on <html data-palette>. */

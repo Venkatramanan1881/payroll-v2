@@ -94,7 +94,7 @@ export default function SettingsHome() {
     },
     {
       title: "Personal",
-      tiles: [{ href: "/settings/appearance", icon: "palette", label: "Appearance", about: "Light or dark, and the colour theme" }],
+      tiles: [{ href: "/settings/appearance", icon: "palette", label: "Appearance", about: "Light or dark and the colour theme, for everyone" }],
     },
   ];
 

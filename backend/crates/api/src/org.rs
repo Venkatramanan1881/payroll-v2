@@ -1004,3 +1004,46 @@ mod tests {
         assert_eq!(codes(g("yearly", None, None, None)), ["pay_frequency"]);
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Appearance {
+    mode: String,
+    palette: String,
+}
+
+const PALETTES: [&str; 8] = ["mono", "violet", "blue", "indigo", "teal", "green", "orange", "rose"];
+
+/// Light or dark and the colour theme for everyone in the organisation (Settings → Appearance).
+pub async fn appearance_put(mut ctx: Ctx, Body(raw): Body) -> ApiResult<Json<Value>> {
+    ctx.scope("org.settings.edit")?;
+    let req: Appearance = parse(raw)?;
+    let mut errs = Vec::new();
+    if !matches!(req.mode.as_str(), "light" | "dark") {
+        errs.push(FieldError::new("mode", "invalid", "Choose light or dark"));
+    }
+    if !PALETTES.contains(&req.palette.as_str()) {
+        errs.push(FieldError::new("palette", "invalid", "Choose one of the colour themes"));
+    }
+    if !errs.is_empty() {
+        return Err(AppError::validation(errs).into());
+    }
+    let old: Option<(String, String)> = sqlx::query_as("SELECT mode, palette FROM app.org_appearance WHERE org_id = $1")
+        .bind(ctx.org_id)
+        .fetch_optional(&mut *ctx.tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO app.org_appearance (org_id, mode, palette) VALUES ($1, $2, $3)
+         ON CONFLICT (org_id) DO UPDATE SET mode = EXCLUDED.mode, palette = EXCLUDED.palette, updated_at = now(), updated_by = app.current_user_id()",
+    )
+    .bind(ctx.org_id)
+    .bind(&req.mode)
+    .bind(&req.palette)
+    .execute(&mut *ctx.tx)
+    .await?;
+    let new = json!({ "mode": req.mode, "palette": req.palette });
+    let org = ctx.org_id;
+    ctx.audit("org.appearance.edit", "organisation", org, old.map(|(m, p)| json!({ "mode": m, "palette": p })), Some(new.clone()), None).await?;
+    ctx.commit().await?;
+    Ok(Json(new))
+}

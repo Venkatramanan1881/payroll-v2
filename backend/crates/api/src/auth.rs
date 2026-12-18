@@ -332,7 +332,18 @@ pub async fn otp_request(State(state): State<AppState>, Body(raw): Body) -> ApiR
     state.limiter.check(&format!("a2:{}:{}", req.org_short_code.trim().to_uppercase(), req.employee_code.trim().to_uppercase()), crate::rate::OTP_SEND_LIMIT)?;
     if let Some((mut tx, _, row)) = employee_account(&state, &req.org_short_code, &req.employee_code).await? {
         let has_email = row.get::<Option<String>, _>("email").is_some_and(|e| !e.trim().is_empty());
-        if has_email && check_lock(&row).is_ok() {
+        if has_email && check_lock(&row).is_ok() && state.email_links.is_some() {
+            // Firebase emails a sign-in link instead of our code; the link comes back to /login/link (A2b).
+            drop(tx);
+            let (links, to) = (state.email_links.clone().expect("checked"), row.get::<String, _>("email"));
+            let query = serde_urlencoded::to_string([("org", req.org_short_code.trim().to_uppercase()), ("code", req.employee_code.trim().to_uppercase())]).unwrap_or_default();
+            let back = format!("{}/login/link?{query}", state.app_url);
+            tokio::spawn(async move {
+                if let Err(e) = links.send(&to, &back).await {
+                    tracing::warn!(error = %e, "sign-in link not sent");
+                }
+            });
+        } else if has_email && check_lock(&row).is_ok() {
             let code = format!("{:06}", Uuid::new_v4().as_u128() % 1_000_000);
             sqlx::query(
                 "UPDATE app.user_credentials SET otp_hash = $2, otp_expires_at = now() + make_interval(mins => $3) WHERE user_id = $1",
@@ -353,7 +364,45 @@ pub async fn otp_request(State(state): State<AppState>, Body(raw): Body) -> ApiR
             });
         }
     }
-    Ok((StatusCode::ACCEPTED, Json(json!({}))).into_response())
+    // How it arrives, the same for every account: a link (Firebase) or a 6-digit code.
+    let delivery = if state.email_links.is_some() { "link" } else { "code" };
+    Ok((StatusCode::ACCEPTED, Json(json!({ "delivery": delivery }))).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OtpLink {
+    org_short_code: String,
+    employee_code: String,
+    oob_code: String,
+    device: Option<Device>,
+}
+
+/// A3b: sign in with the emailed Firebase link's one-time code. Firebase confirms it was issued for the email HR has
+/// on file for this employee; wrong tries count towards the lock like a wrong PIN.
+pub async fn otp_link(State(state): State<AppState>, Body(raw): Body) -> ApiResult<Response> {
+    let req: OtpLink = parse(raw)?;
+    state.limiter.check(&format!("a3:{}:{}", req.org_short_code.trim().to_uppercase(), req.employee_code.trim().to_uppercase()), crate::rate::ACCOUNT_LIMIT)?;
+    let Some(links) = state.email_links.clone() else {
+        return Err(AppError::unprocessable("not_available", "Sign-in links are off", "Sign in with your PIN or an emailed code").into());
+    };
+    let Some((tx, org, row)) = employee_account(&state, &req.org_short_code, &req.employee_code).await? else {
+        return Err(invalid().into());
+    };
+    check_lock(&row)?;
+    let user: Uuid = row.get("user_id");
+    let email = row.get::<Option<String>, _>("email").filter(|e| !e.trim().is_empty());
+    let ok = match email {
+        Some(email) => links.check(&email, req.oob_code.trim()).await.map_err(|e| {
+            tracing::warn!(error = %e, "sign-in link not checked");
+            AppError::internal()
+        })?,
+        None => false,
+    };
+    if !ok {
+        return refuse(tx, user).await;
+    }
+    employee_signed_in(&state, tx, org, &row, req.device).await
 }
 
 #[derive(Deserialize)]
@@ -637,8 +686,9 @@ pub async fn sign_out(mut ctx: Ctx) -> ApiResult<Response> {
 pub async fn me_access(mut ctx: Ctx) -> ApiResult<Json<Value>> {
     let row = sqlx::query(
         "SELECT u.id, u.display_name, u.kind::text AS kind, u.email, o.name, o.short_code, o.state::text AS org_state,
-                p.includes_mobile_app
+                p.includes_mobile_app, a.mode AS look_mode, a.palette AS look_palette
          FROM app.users u JOIN app.organisations o ON o.id = u.org_id JOIN app.plans p ON p.id = o.plan_id
+         LEFT JOIN app.org_appearance a ON a.org_id = o.id
          WHERE u.id = $1",
     )
     .bind(ctx.user_id)
@@ -672,6 +722,8 @@ pub async fn me_access(mut ctx: Ctx) -> ApiResult<Json<Value>> {
         "permissions": permissions,
         "scope": { "kind": kind, "branch_ids": branches, "department_ids": departments },
         "employee_id": ctx.employee_id,
+        // The organisation's look, for everyone in it; null until an admin sets one.
+        "appearance": row.get::<Option<String>, _>("look_mode").map(|m| json!({ "mode": m, "palette": row.get::<Option<String>, _>("look_palette") })),
     });
     ctx.commit().await?;
     Ok(Json(body))

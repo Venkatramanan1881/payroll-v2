@@ -5,6 +5,7 @@ import { Shell } from "@/components/Shell";
 import { ErrorBox, Loading } from "@/components/ui";
 import { api, ApiError, tokens } from "@/lib/api";
 import { Access, AccessContext } from "@/lib/hooks";
+import { applyOrgLook } from "@/lib/theme";
 
 // Every page below needs a signed-in admin; /me/access says what they may see.
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -13,7 +14,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<ApiError | null>(null);
   useEffect(() => {
     if (!tokens.get()) return router.replace("/login");
-    api<Access>("/me/access").then((a) => (a.user.kind === "employee" ? router.replace("/portal") : setAccess(a)), setError);
+    api<Access>("/me/access").then((a) => {
+      applyOrgLook(a.appearance);
+      if (a.user.kind === "employee") router.replace("/portal");
+      else setAccess(a);
+    }, setError);
   }, [router]);
   if (error?.code === "pin_change_required") {
     router.replace("/portal");

@@ -29,12 +29,28 @@ async fn main() -> anyhow::Result<()> {
         anyhow::ensure!(t.len() >= 32, "JOBS_TOKEN must be at least 32 characters");
         state = state.with_jobs_token(&t);
     }
-    // Optional: without ZEPTOMAIL_TOKEN nothing is emailed and mail events wait in the outbox.
-    if let Ok(token) = std::env::var("ZEPTOMAIL_TOKEN") {
+    // Optional: without SMTP_HOST or ZEPTOMAIL_TOKEN nothing is emailed and mail events wait in the outbox.
+    // SMTP (Zoho Mail: smtp.zoho.in, 465, the mailbox and an app password) wins when both are set.
+    if let Ok(host) = std::env::var("SMTP_HOST") {
+        let user = std::env::var("SMTP_USER").context("SMTP_USER is required with SMTP_HOST")?;
+        let password = std::env::var("SMTP_PASSWORD").context("SMTP_PASSWORD is required with SMTP_HOST")?;
+        let port: u16 = std::env::var("SMTP_PORT").ok().map(|p| p.parse()).transpose().context("SMTP_PORT must be a number")?.unwrap_or(465);
+        let from = std::env::var("MAIL_FROM").unwrap_or_else(|_| user.clone());
+        let app_url = std::env::var("APP_BASE_URL").context("APP_BASE_URL is required with SMTP_HOST")?;
+        let mailer = api::mail::Mailer::smtp(&host, port, &user, password.trim(), &from).map_err(anyhow::Error::msg)?;
+        tracing::info!(host, port, "email through SMTP");
+        state = state.with_mailer(mailer, &app_url);
+    } else if let Ok(token) = std::env::var("ZEPTOMAIL_TOKEN") {
         let from = std::env::var("MAIL_FROM").context("MAIL_FROM is required with ZEPTOMAIL_TOKEN")?;
         let app_url = std::env::var("APP_BASE_URL").context("APP_BASE_URL is required with ZEPTOMAIL_TOKEN")?;
         let url = std::env::var("ZEPTOMAIL_URL").unwrap_or_else(|_| api::mail::ZEPTOMAIL_URL.into());
         state = state.with_mailer(api::mail::Mailer::zepto(&url, &token, &from), &app_url);
+    }
+    // Optional: Firebase emails employees a sign-in link (instead of our code) when FIREBASE_API_KEY is set.
+    if let Ok(key) = std::env::var("FIREBASE_API_KEY") {
+        let app_url = std::env::var("APP_BASE_URL").context("APP_BASE_URL is required with FIREBASE_API_KEY")?;
+        tracing::info!("employee email sign-in: Firebase links");
+        state = state.with_email_links(api::firebase::EmailLinks::new(&key), &app_url);
     }
     // Uploaded files (bulk imports). Defaults to ./files.
     if let Ok(dir) = std::env::var("FILE_DIR") {

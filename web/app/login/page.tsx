@@ -160,14 +160,20 @@ function EmployeeSignIn() {
   });
   const [byEmail, setByEmail] = useState(false);
   const [sent, setSent] = useState(false);
+  // How the server emails: a sign-in link (Firebase) or a 6-digit code.
+  const [delivery, setDelivery] = useState<"link" | "code">("code");
   const ids = { org_short_code: f.org.trim().toUpperCase(), employee_code: f.code.trim().toUpperCase() };
   const digits = (v: string) => v.replace(/\D/g, "").slice(0, 6);
 
   const sendCode = () =>
-    act.run(() => api("/auth/employee/otp/request", { body: ids, anonymous: true })).then((r) => r !== undefined && setSent(true));
+    act.run(() => api<{ delivery?: "link" | "code" }>("/auth/employee/otp/request", { body: ids, anonymous: true })).then((r) => {
+      if (r === undefined) return;
+      setDelivery(r?.delivery === "link" ? "link" : "code");
+      setSent(true);
+    });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (byEmail && !sent) return void sendCode();
+    if (byEmail && (!sent || delivery === "link")) return void sendCode();
     const device = { id: deviceId(), platform: "web" };
     const body = byEmail ? { ...ids, code: f.secret, device } : { ...ids, pin: f.secret, device };
     act.run(() => api(byEmail ? "/auth/employee/otp/verify" : "/auth/employee/sign-in", { body, anonymous: true })).then((t) => {
@@ -195,17 +201,19 @@ function EmployeeSignIn() {
         <Field label="PIN">
           <IconInput icon="lock" secret inputMode="numeric" autoComplete="current-password" placeholder="6 digits" value={f.secret} onChange={(e) => setF({ ...f, secret: digits(e.target.value) })} required />
         </Field>
+      ) : sent && delivery === "link" ? (
+        <div className="note">If HR has an email for you, a sign-in link is on its way. Open it on this device to sign in. Check spam if it hasn't come in a minute.</div>
       ) : sent ? (
         <Field label="Code from your email" hint="Valid for 10 minutes.">
           <IconInput icon="pin" inputMode="numeric" autoComplete="one-time-code" value={f.secret} onChange={(e) => setF({ ...f, secret: digits(e.target.value) })} autoFocus required />
         </Field>
       ) : (
-        <p className="muted small" style={{ margin: 0 }}>We'll email a 6-digit code to the address HR has on file.</p>
+        <p className="muted small" style={{ margin: 0 }}>We'll email you a way to sign in, at the address HR has on file.</p>
       )}
       {locked && <div className="note">Too many wrong tries. Try again after {new Date(locked).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}, or ask HR to unlock you.</div>}
       <ErrorBox error={locked ? null : act.error} />
       <Button kind="main" type="submit" className="block" disabled={act.busy}>
-        {act.busy ? "Please wait…" : byEmail && !sent ? "Email me a code" : "Sign in"}
+        {act.busy ? "Please wait…" : byEmail && sent && delivery === "link" ? "Send the link again" : byEmail && !sent ? "Email me a sign-in link" : "Sign in"}
       </Button>
       <Button
         kind="link"
@@ -216,7 +224,7 @@ function EmployeeSignIn() {
           act.setError(null);
         }}
       >
-        {byEmail ? "Use my PIN instead" : "Forgot PIN? Sign in with an email code"}
+        {byEmail ? "Use my PIN instead" : "Forgot PIN? Sign in by email"}
       </Button>
     </form>
   );

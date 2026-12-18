@@ -2,7 +2,9 @@
   "name": "payroll-web",
   "private": true,
   "scripts": {
+    "predev": "node scripts/icons.mjs",
     "dev": "next dev --turbopack -p 3000",
+    "prebuild": "node scripts/icons.mjs",
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit"

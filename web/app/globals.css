@@ -718,14 +718,14 @@ td:hover > .rcell { border-color: var(--accent); }
 .goo-tile { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 10px; background: var(--input); pointer-events: none; }
 .goo-drops { position: absolute; inset: 0; pointer-events: none; }
 .goo-drop { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 10px; background: var(--accent); }
-.goo-drops.moves .goo-drop.lead { transition: transform .34s cubic-bezier(.3,.7,.2,1), width .34s cubic-bezier(.3,.7,.2,1); }
-.goo-drops.moves .goo-drop.trail { transition: transform .62s cubic-bezier(.6,0,.2,1), width .62s cubic-bezier(.6,0,.2,1); }
+.goo-drops.moves .goo-drop.lead { transition: transform .2s cubic-bezier(.3,.7,.2,1), width .2s cubic-bezier(.3,.7,.2,1); }
+.goo-drops.moves .goo-drop.trail { transition: transform .38s cubic-bezier(.6,0,.2,1), width .38s cubic-bezier(.6,0,.2,1); }
 @media (prefers-reduced-motion: reduce) { .goo-drops.moves .goo-drop { transition: none; } }
 .goo-item { all: unset; box-sizing: border-box; position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
   padding: 8px 16px; border-radius: 10px; cursor: pointer; white-space: nowrap; font-size: 12.5px; line-height: 16px; font-weight: 500;
   color: var(--muted); transition: color .3s, background-color .2s; }
 .goo-item:hover { color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); text-decoration: none; }
-.goo-item[data-active="true"] { color: var(--on-accent, #fff); background: none; transition: color .3s .12s; }
+.goo-item[data-active="true"] { color: var(--on-accent, #fff); background: none; transition: color .18s .06s; }
 .goo-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Top bar: the section's pages; scrolls sideways only when the bar can't fit them. */
 .top-tabs { flex: 1; min-width: 0; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; }

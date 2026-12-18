@@ -100,8 +100,8 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     let mut app = api::router(state);
-    // Dev only: a page to call every route by hand at /dev/api. Never set this on a deployed server.
-    if std::env::var("API_EXPLORER").is_ok_and(|v| v == "1") {
+    // Dev only: a page to call every route by hand at /dev/api. Ignored on Cloud Run (K_SERVICE set).
+    if std::env::var("API_EXPLORER").is_ok_and(|v| v == "1") && std::env::var("K_SERVICE").is_err() {
         tracing::warn!("API explorer on at /dev/api");
         app = app.merge(api::explorer::router());
     }

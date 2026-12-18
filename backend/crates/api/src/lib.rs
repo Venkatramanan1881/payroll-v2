@@ -126,15 +126,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/vendor/auth/sign-in", post(vendor::sign_in))
         .route("/v1/vendor/auth/mfa", post(vendor::mfa))
         .route_layer(middleware::from_fn_with_state(state.clone(), rate::per_ip));
-    Router::new()
-        .merge(sign_in)
-        .route("/health", get(|| async { Json(serde_json::json!({ "status": "ok" })) }))
-        .route("/health/ready", get(ready))
-        .route("/v1/auth/employee/pin", post(auth::set_pin))
-        .route("/v1/auth/sign-out", post(auth::sign_out))
-        .route("/v1/me/access", get(auth::me_access))
-        .route("/v1/me/profile", get(employees::me_profile))
-        .route("/v1/me/contact", patch(employees::me_contact))
+    // Internal job routes: scheduler-only, gated by the jobs token BEFORE the request body is read, so an
+    // unauthenticated caller always gets 401 and never a body-parse error that would confirm the route.
+    let internal = Router::new()
         .route("/internal/jobs/fan-out", post(jobs::fan_out))
         .route("/internal/jobs/status-due", post(jobs::status_due))
         .route("/internal/outbox/dispatch", post(jobs::outbox_dispatch))
@@ -150,6 +144,17 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/jobs/attendance-reminders", post(jobs::attendance_reminders))
         .route("/internal/jobs/attendance-cleanup", post(jobs::attendance_cleanup))
         .route("/internal/jobs/roster-import", post(jobs::attendance_import))
+        .route_layer(middleware::from_fn_with_state(state.clone(), jobs::require_token));
+    Router::new()
+        .merge(sign_in)
+        .merge(internal)
+        .route("/health", get(|| async { Json(serde_json::json!({ "status": "ok" })) }))
+        .route("/health/ready", get(ready))
+        .route("/v1/auth/employee/pin", post(auth::set_pin))
+        .route("/v1/auth/sign-out", post(auth::sign_out))
+        .route("/v1/me/access", get(auth::me_access))
+        .route("/v1/me/profile", get(employees::me_profile))
+        .route("/v1/me/contact", patch(employees::me_contact))
         .route("/v1/reports/r10", get(reports::r10))
         .route("/v1/reports/r11", get(reports::r11))
         .route("/v1/exports", post(reports::create_export))
@@ -357,7 +362,22 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/leave/employees/{id}/joiner-credit", get(leave::joiner_get).put(leave::joiner_put))
         .route("/v1/leave/credits/run", post(leave::credits_run))
         .layer(middleware::from_fn(correlation))
+        .layer(middleware::from_fn(security_headers))
         .with_state(state)
+}
+
+/// Baseline security headers on every response (defense-in-depth). The API is JSON over HTTPS with
+/// Bearer-token auth and no cookies, so these harden the edges rather than fix a known hole.
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("content-security-policy", HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"));
+    h.insert("strict-transport-security", HeaderValue::from_static("max-age=63072000; includeSubDomains"));
+    h.insert("cache-control", HeaderValue::from_static("no-store"));
+    res
 }
 
 /// Readiness: the database answers.

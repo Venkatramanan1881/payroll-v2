@@ -4,8 +4,10 @@ use crate::ctx::Ctx;
 use crate::employees::{allowed, em_settings, today, Access};
 use crate::error::{parse, ApiResult, Body};
 use crate::AppState;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::HeaderMap;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::NaiveDate;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +27,16 @@ fn check_caller(s: &AppState, headers: &HeaderMap) -> ApiResult<()> {
         _ => false,
     };
     if ok { Ok(()) } else { Err(AppError::new(401, "unauthenticated", "Not allowed", "Internal job routes need the jobs token").into()) }
+}
+
+/// Route-layer gate on every /internal route: runs during extraction, before the body is read, so an
+/// unauthenticated request is refused (401) before any body parsing or work. The per-handler
+/// `check_caller` calls below stay as defense-in-depth.
+pub async fn require_token(State(s): State<AppState>, req: Request, next: Next) -> Response {
+    match check_caller(&s, req.headers()) {
+        Ok(()) => next.run(req).await,
+        Err(e) => e.into_response(),
+    }
 }
 
 #[derive(Deserialize)]

@@ -488,7 +488,9 @@ struct AdminSignIn {
 /// Dev switch: MFA_DISABLED=1 skips the authenticator step for admin and vendor sign-in.
 // shortcut: password-only sign-in until MFA is wanted again; remove the env line to restore A6.
 pub fn mfa_disabled() -> bool {
-    std::env::var("MFA_DISABLED").is_ok_and(|v| v == "1")
+    // Ignored on Cloud Run (K_SERVICE is always set there), so MFA can never be turned off in a
+    // deployed environment, even if the flag is set by mistake.
+    std::env::var("K_SERVICE").is_err() && std::env::var("MFA_DISABLED").is_ok_and(|v| v == "1")
 }
 
 pub async fn admin_sign_in(State(state): State<AppState>, Body(raw): Body) -> ApiResult<Response> {

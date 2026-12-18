@@ -1,5 +1,7 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { Card, Code, ErrorBox, Kpi, PageHead, Pill, Table } from "@/components/ui";
 import { today, useAccess, useApi, useCan } from "@/lib/hooks";
 
@@ -13,14 +15,21 @@ const tags = (s: unknown) => (s ? <span className="row" style={{ gap: 4, flexWra
 export default function Overview() {
   const access = useAccess();
   const can = useCan();
+  const router = useRouter();
   const day = today();
-  const dash = useApi<Dash>(can("dashboard.attendance") ? "/attendance/dashboard/attendance" : null);
-  const list = useApi<{ rows: Issue[] }>(can("report.r1") ? "/attendance/reports/absentees" : null, { from: day, to: day });
+  // A plain employee (no dashboard view) belongs on "My day"; an employee who also manages still sees the overview.
+  const canDash = can("dashboard.attendance");
+  const canR1 = can("report.r1");
+  const sendToPortal = access.user.kind === "employee" && !canDash && !canR1;
+  useEffect(() => { if (sendToPortal) router.replace("/portal"); }, [sendToPortal, router]);
+  const dash = useApi<Dash>(canDash ? "/attendance/dashboard/attendance" : null);
+  const list = useApi<{ rows: Issue[] }>(canR1 ? "/attendance/reports/absentees" : null, { from: day, to: day });
 
   const sum = (k: keyof Row) => (dash.data?.branches ?? []).reduce((n, r) => n + (Number(r[k]) || 0), 0);
   const report = "/attendance/reports?report=r1";
 
-  if (!can("dashboard.attendance") && !can("report.r1"))
+  if (sendToPortal) return null;
+  if (!canDash && !canR1)
     return (
       <>
         <PageHead title="Overview" sub={access.org.name} />

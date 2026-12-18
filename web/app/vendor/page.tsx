@@ -51,7 +51,7 @@ const blank = {
 export default function Vendor() {
   const router = useRouter();
   useEffect(() => {
-    if (!tokens.get()) router.replace("/login");
+    if (!tokens.get()) router.replace("/vendor/login");
   }, [router]);
   const orgs = useApi<{ items: Org[] }>("/vendor/organisations");
   const act = useAction();
@@ -149,7 +149,7 @@ export default function Vendor() {
           <b>Organisations</b>
         </div>
         <ThemeToggle />
-        <AccountMenu name="Vendor" sub="Vendor console" />
+        <AccountMenu name="Vendor" sub="Vendor console" signOutTo="/vendor/login" />
       </header>
       <main className="content">
         <PageHead

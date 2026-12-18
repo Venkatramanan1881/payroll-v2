@@ -1,29 +1,51 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { Shell } from "@/components/Shell";
-import { ErrorBox, Loading } from "@/components/ui";
+import { useCallback, useEffect, useState } from "react";
+import { Shell, signOut, ThemeToggle } from "@/components/Shell";
+import { Button, ErrorBox, Icon, Loading } from "@/components/ui";
 import { api, ApiError, tokens } from "@/lib/api";
 import { Access, AccessContext } from "@/lib/hooks";
 import { applyOrgLook } from "@/lib/theme";
+import { ChangePin } from "./portal/ChangePin";
 
-// Every page below needs a signed-in admin; /me/access says what they may see.
+// One shell for every signed-in user; /me/access says which sections they see.
+// Staff (admin kind) and employees (own self-service) both land here — the nav adapts to their roles.
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [access, setAccess] = useState<Access | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  useEffect(() => {
-    if (!tokens.get()) return router.replace("/login");
+  const load = useCallback(() => {
+    setError(null);
     api<Access>("/me/access").then((a) => {
       applyOrgLook(a.appearance);
-      if (a.user.kind === "employee") router.replace("/portal");
-      else setAccess(a);
+      setAccess(a);
     }, setError);
-  }, [router]);
-  if (error?.code === "pin_change_required") {
-    router.replace("/portal");
-    return <Loading full />;
-  }
+  }, []);
+  useEffect(() => {
+    if (!tokens.get()) return router.replace("/login");
+    load();
+  }, [router, load]);
+
+  // An employee who signed in with a temporary PIN sets their own before anything else.
+  if (error?.code === "pin_change_required")
+    return (
+      <div className="auth-form pin-page">
+        <ThemeToggle />
+        <div className="card auth-box pin-card">
+          <div className="brand-row">
+            <span className="logo">PL</span>
+            PayLedger
+          </div>
+          <span className="tile"><Icon name="lock_reset" fill /></span>
+          <div>
+            <h1>Set your PIN</h1>
+            <p className="muted" style={{ margin: "6px 0 0", fontSize: 14 }}>You signed in with a temporary PIN. Choose your own 6-digit PIN to continue.</p>
+          </div>
+          <ChangePin onDone={load} />
+          <Button kind="link" onClick={() => signOut(router)}>Not you? Sign out</Button>
+        </div>
+      </div>
+    );
   if (error) return <div className="content"><ErrorBox error={error} /></div>;
   if (!access) return <Loading full />;
   return (

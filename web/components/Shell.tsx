@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, tokens } from "@/lib/api";
 import { useAccess, useApi, useCan } from "@/lib/hooks";
-import { locate, NAV } from "@/lib/nav";
+import { locate, NAV, NavPage } from "@/lib/nav";
 import { setTheme as saveTheme } from "@/lib/theme";
 import { GlobalSearch } from "./GlobalSearch";
 import { SegTabs } from "./SegTabs";
@@ -28,16 +28,16 @@ function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLE
   }, [open, close, ref, keep]);
 }
 
-export async function signOut(router: ReturnType<typeof useRouter>) {
+export async function signOut(router: ReturnType<typeof useRouter>, to = "/login") {
   try {
     await api("/auth/sign-out", { method: "POST" });
   } catch {}
   tokens.set(null);
-  router.replace("/login");
+  router.replace(to);
 }
 
-/** Account menu with sign-out; shared by the admin shell and the employee portal. */
-export function AccountMenu({ name, sub }: { name: string; sub: string }) {
+/** Account menu with sign-out; shared by the app shell and the vendor console. `signOutTo` where sign-out should land. */
+export function AccountMenu({ name, sub, signOutTo = "/login" }: { name: string; sub: string; signOutTo?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -56,7 +56,7 @@ export function AccountMenu({ name, sub }: { name: string; sub: string }) {
             <span>{sub}</span>
           </div>
           <div className="menu-sep" />
-          <button className="menu-item" role="menuitem" onClick={() => signOut(router)}>
+          <button className="menu-item" role="menuitem" onClick={() => signOut(router, signOutTo)}>
             <Icon name="logout" /> Sign out
           </button>
         </div>
@@ -92,10 +92,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const can = useCan();
   const [drawer, setDrawer] = useState(false);
   const here = locate(path);
-  const tabs = here?.section.pages.filter((p) => !p.hidden && (!p.perm || can(...p.perm))) ?? [];
+  // Self-service ("My…") pages show for an employee; management pages by permission;
+  // always-on pages (Overview, Settings) only for staff — a plain employee sees just the Me section.
+  const isEmp = access.user.kind === "employee";
+  const isStaff = !isEmp || NAV.some((s) => s.pages.some((p) => !p.self && p.perm && can(...p.perm)));
+  const show = (p: NavPage) => (p.self ? isEmp : p.perm ? can(...p.perm) : isStaff);
+  const tabs = here?.section.pages.filter((p) => !p.hidden && show(p)) ?? [];
   // On narrow screens the top-bar menu scrolls sideways; keep the current page in view.
   useEffect(() => { document.querySelector('.top-tabs a[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [path]);
-  const visible = NAV.map((s) => ({ ...s, pages: s.pages.filter((p) => !p.perm || can(...p.perm)) })).filter((s) => s.pages.length);
+  const visible = NAV.map((s) => ({ ...s, pages: s.pages.filter(show) })).filter((s) => s.pages.length);
   const unread = useApi<{ unread_count: number }>("/attendance/me/notifications", { unread: true });
   useEffect(() => {
     setDrawer(false);
@@ -104,7 +109,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="shell">
       <nav className="rail" aria-label="Sections">
-        <Link href="/" className="logo" aria-label="PayLedger overview">PL</Link>
+        <Link href={isEmp ? "/portal" : "/"} className="logo" aria-label="PayLedger home">PL</Link>
         <div className="rail-sep" />
         <div className="rail-group">
           {visible.filter((s) => s.key !== "settings").map((s) => {
@@ -186,7 +191,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           )}
           <GlobalSearch />
           <ThemeToggle />
-          <Link className="icon-btn boxed" href="/notifications" aria-label="Notifications">
+          <Link className="icon-btn boxed" href={isEmp ? "/portal/notifications" : "/notifications"} aria-label="Notifications">
             <Icon name="notifications" />
             {!!unread.data?.unread_count && <span className="badge">{unread.data.unread_count}</span>}
           </Link>

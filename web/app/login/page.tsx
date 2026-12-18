@@ -2,15 +2,16 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ThemeToggle } from "@/components/Shell";
+import { IconInput, StaffSignIn } from "@/components/StaffSignIn";
 import { Button, ErrorBox, Field, Icon, Tabs } from "@/components/ui";
 import { api, tokens } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 
-type Who = "admin" | "employee" | "vendor";
-const SUB: Record<Who, string> = {
-  admin: "Sign in to manage employees, attendance and settings.",
-  employee: "Sign in with your organisation code, employee code and PIN.",
-  vendor: "Sign in to the vendor console.",
+// How you sign in, not who you are: both methods land in the same app, which shows screens by role.
+type Method = "email" | "code";
+const SUB: Record<Method, string> = {
+  email: "Sign in with your work email and password.",
+  code: "Sign in with your organisation code, employee code and PIN.",
 };
 const POINTS = [
   { i: "group", t: "Employee master", d: "One record per person: job history, status changes and portal access." },
@@ -18,9 +19,10 @@ const POINTS = [
   { i: "admin_panel_settings", t: "Roles and settings", d: "Control who sees what, and how your organisation's rules apply." },
 ];
 
-// Sign-in for all three kinds of account: admin (A5, A6), employee (A1–A3) and vendor (§9).
+// Sign-in for org users: staff by email + password (A5, A6) and employees by code + PIN (A1–A3).
+// The vendor console has its own sign-in at /vendor/login.
 export default function Login() {
-  const [who, setWho] = useState<Who>("admin");
+  const [method, setMethod] = useState<Method>("email");
   return (
     <div className="auth">
       <section className="auth-brand" aria-hidden>
@@ -48,91 +50,21 @@ export default function Login() {
         <div className="auth-box">
           <div>
             <h1>Welcome back</h1>
-            <p className="muted" style={{ margin: "6px 0 0", fontSize: 14 }}>{SUB[who]}</p>
+            <p className="muted" style={{ margin: "6px 0 0", fontSize: 14 }}>{SUB[method]}</p>
           </div>
           <Tabs
-            value={who}
-            onChange={setWho}
+            value={method}
+            onChange={setMethod}
             tabs={[
-              { value: "admin", label: "Admin" },
-              { value: "employee", label: "Employee" },
-              { value: "vendor", label: "Vendor" },
+              { value: "email", label: "Email" },
+              { value: "code", label: "Employee code" },
             ]}
           />
-          {who === "employee" ? <EmployeeSignIn key="e" /> : <StaffSignIn key={who} who={who} />}
+          {method === "code" ? <EmployeeSignIn key="e" /> : <StaffSignIn key="a" who="admin" />}
           <p className="auth-help">Trouble signing in? Ask your HR or system administrator.</p>
         </div>
       </section>
     </div>
-  );
-}
-
-/** Text input with a leading icon; `secret` adds a show/hide button. */
-function IconInput({ icon, secret, ...p }: { icon: string; secret?: boolean } & React.InputHTMLAttributes<HTMLInputElement>) {
-  const [show, setShow] = useState(false);
-  return (
-    <div className="with-icon">
-      <Icon name={icon} />
-      <input {...p} type={secret && !show ? "password" : p.type ?? "text"} style={secret ? { paddingRight: 42 } : undefined} />
-      {secret && (
-        <button type="button" className="icon-btn reveal" onClick={() => setShow(!show)} aria-label={show ? "Hide" : "Show"} title={show ? "Hide" : "Show"}>
-          <Icon name={show ? "visibility_off" : "visibility"} />
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** Email + password; then the authenticator code, unless the server signs in straight away (MFA_DISABLED). */
-function StaffSignIn({ who }: { who: "admin" | "vendor" }) {
-  const router = useRouter();
-  const act = useAction();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mfa, setMfa] = useState<{ mfa_token: string; mfa_setup_required?: boolean } | null>(null);
-  const [code, setCode] = useState("");
-  const base = who === "admin" ? "/auth/admin" : "/vendor/auth";
-  // Vendor tokens carry no refresh token (vendor.rs): the vendor signs in again when the hour is up.
-  const done = (t: { access_token: string; refresh_token: string }) => {
-    tokens.set(t);
-    router.replace(who === "admin" ? "/attendance/reports?report=r1" : "/vendor");
-  };
-
-  const step1 = (e: React.FormEvent) => {
-    e.preventDefault();
-    act.run(() => api(`${base}/sign-in`, { body: { email: email.trim(), password }, anonymous: true })).then((r) => r && (r.access_token ? done(r) : setMfa(r)));
-  };
-  const step2 = (e: React.FormEvent) => {
-    e.preventDefault();
-    act.run(() => api(`${base}/mfa`, { body: { mfa_token: mfa!.mfa_token, totp_code: code }, anonymous: true })).then((t) => t && done(t));
-  };
-
-  return !mfa ? (
-    <form className="stack" onSubmit={step1}>
-      <Field label="Email">
-        <IconInput icon="mail" type="email" autoComplete="username" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-      </Field>
-      <Field label="Password">
-        <IconInput icon="lock" secret autoComplete="current-password" placeholder="Your password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-      </Field>
-      <ErrorBox error={act.error} />
-      <Button kind="main" type="submit" className="block" disabled={act.busy}>
-        {act.busy ? "Signing in…" : "Sign in"}
-      </Button>
-    </form>
-  ) : (
-    <form className="stack" onSubmit={step2}>
-      <p className="muted" style={{ margin: 0 }}>Enter the 6-digit code from your authenticator app.</p>
-      {mfa.mfa_setup_required && <div className="note">This account has no authenticator set up yet. Use the link from your invitation email.</div>}
-      <Field label="Authenticator code">
-        <IconInput icon="pin" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} autoFocus required />
-      </Field>
-      <ErrorBox error={act.error} />
-      <div className="spread">
-        <Button kind="link" onClick={() => { setMfa(null); setCode(""); }}>Back</Button>
-        <Button kind="main" type="submit" disabled={act.busy}>Sign in</Button>
-      </div>
-    </form>
   );
 }
 

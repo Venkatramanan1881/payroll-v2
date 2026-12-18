@@ -11,6 +11,9 @@ export const NAV: NavSection[] = [
     icon: "group",
     pages: [
       { href: "/employees", label: "Employee master", icon: "badge", perm: ["employee.view"] },
+      // Also tiles on the Settings home.
+      { href: "/org/departments", label: "Departments", icon: "corporate_fare", perm: ["employee.view", "org.lists.manage"] },
+      { href: "/org/designations", label: "Designations", icon: "work", perm: ["employee.view", "org.lists.manage"] },
     ],
   },
   {
@@ -75,8 +78,6 @@ export const NAV: NavSection[] = [
       { href: "/employees/imports", label: "Bulk import", icon: "upload_file", perm: ["employee.bulk_import"], hidden: true },
       { href: "/audit", label: "Audit log", icon: "history", perm: ["audit.view"], hidden: true },
       // Organisation: tiles on the Settings home.
-      { href: "/org/departments", label: "Departments", icon: "corporate_fare", perm: ["employee.view", "org.lists.manage"], hidden: true },
-      { href: "/org/designations", label: "Designations", icon: "work", perm: ["employee.view", "org.lists.manage"], hidden: true },
       { href: "/org/branches", label: "Branches", icon: "store", perm: ["employee.view", "org.branch.manage"], hidden: true },
       { href: "/org/lists", label: "Employee types, categories & exit reasons", icon: "category", perm: ["employee.view", "org.lists.manage"], hidden: true },
       { href: "/org/contractors", label: "Contractors", icon: "engineering", perm: ["employee.view", "org.contractor.manage"], hidden: true },

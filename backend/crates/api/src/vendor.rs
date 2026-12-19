@@ -245,7 +245,7 @@ struct NewOrg {
 /// V1. Provisions the organisation and queues the first Org Admin's invitation (sent by J4).
 // shortcut: no Idempotency-Key storage here (that table is per organisation); a retried create
 // gets 409 short_code_in_use instead of the first response. Store vendor keys if clients need replay.
-pub async fn create(mut v: Vendor, Body(raw): Body) -> ApiResult<Response> {
+pub async fn create(State(state): State<AppState>, mut v: Vendor, Body(raw): Body) -> ApiResult<Response> {
     let req: NewOrg = parse(raw)?;
     let (code, name, email, admin) = (req.short_code.trim(), req.name.trim(), req.admin_email.trim(), req.admin_name.trim());
     let mut errs = Vec::new();
@@ -291,7 +291,31 @@ pub async fn create(mut v: Vendor, Body(raw): Body) -> ApiResult<Response> {
     .execute(&mut *v.tx)
     .await?;
     v.tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(json!({ "org_id": org, "first_admin_user_id": admin_id }))).into_response())
+    // The link is also shown to the vendor: email may be off, and the vendor passes it on.
+    let invite_token = crate::auth::issue_invite_token(&state, admin_id, org);
+    Ok((StatusCode::CREATED, Json(json!({ "org_id": org, "first_admin_user_id": admin_id, "invite_token": invite_token }))).into_response())
+}
+
+/// A fresh invitation link for an organisation whose first admin has not accepted yet. The vendor
+/// already can sign in to the organisation as its admin, so handing out this link grants nothing new.
+pub async fn invite_link(State(state): State<AppState>, mut v: Vendor, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.organisations WHERE id = $1)").bind(id).fetch_one(&mut *v.tx).await?;
+    if !exists {
+        return Err(AppError::not_found().into());
+    }
+    as_tenant(&mut v.tx, id).await?;
+    let admin: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, email FROM app.users WHERE kind = 'admin' AND state = 'invited' ORDER BY created_at LIMIT 1",
+    )
+    .fetch_optional(&mut *v.tx)
+    .await?;
+    let Some((user, email)) = admin else {
+        return Err(AppError::conflict("no_pending_invite", "No pending invitation", "Every admin of this organisation has already accepted").into());
+    };
+    v.audit(id, "org.invite_link", None, Some(json!({ "user_id": user })), None).await?;
+    v.tx.commit().await?;
+    Ok(Json(json!({ "invite_token": crate::auth::issue_invite_token(&state, user, id), "email": email,
+                    "expires_in_days": crate::auth::INVITE_SECONDS / 86400 })).into_response())
 }
 
 /// V2. Counts only, no employee data.
@@ -360,6 +384,24 @@ pub async fn dashboard(mut v: Vendor) -> ApiResult<Json<Value>> {
     .fetch_one(&mut *v.tx)
     .await?;
 
+    // One tile per organisation: headcount against its limit plus activity (0035, counts only).
+    let orgs: Value = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object(
+            'id', o.id, 'short_code', o.short_code, 'name', o.name, 'state', o.state, 'plan', p.name,
+            'employees', coalesce(c.employees, 0), 'limit', o.employee_limit,
+            'users_active', a.users_active, 'admins_invited', a.admins_invited,
+            'devices', a.devices, 'devices_online', a.devices_online,
+            'punches_today', a.punches_today, 'punches_7d', a.punches_7d, 'last_punch_at', a.last_punch_at,
+            'present_yesterday', a.present_yesterday, 'marked_yesterday', a.marked_yesterday
+         ) ORDER BY o.state, o.name), '[]')
+         FROM app.organisations o
+         JOIN app.plans p ON p.id = o.plan_id
+         LEFT JOIN app.org_employee_counts() c ON c.org_id = o.id
+         LEFT JOIN app.org_activity() a ON a.org_id = o.id",
+    )
+    .fetch_one(&mut *v.tx)
+    .await?;
+
     // Most recently provisioned organisations (onboarding view).
     let recent: Value = sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(x ORDER BY ca DESC), '[]')
@@ -385,6 +427,7 @@ pub async fn dashboard(mut v: Vendor) -> ApiResult<Json<Value>> {
         "limits": limits,
         "plans": plans,
         "recent": recent,
+        "orgs": orgs,
     })))
 }
 
@@ -447,6 +490,110 @@ pub async fn patch(mut v: Vendor, Path(id): Path<Uuid>, headers: HeaderMap, Body
     v.audit(id, "org.update", Some(pick(&old)), Some(pick(&doc)), None).await?;
     v.tx.commit().await?;
     Ok(response(StatusCode::OK, doc))
+}
+
+// ---------- plans (platform level: shared by every organisation) ----------
+
+const PLAN: &str = "SELECT jsonb_build_object('id', p.id, 'code', p.code, 'name', p.name, 'includes_mobile_app', p.includes_mobile_app,
+       'state', p.state, 'created_at', p.created_at,
+       'orgs', (SELECT count(*) FROM app.organisations o WHERE o.plan_id = p.id),
+       'employees', (SELECT coalesce(sum(c.employees), 0) FROM app.organisations o
+                     JOIN app.org_employee_counts() c ON c.org_id = o.id WHERE o.plan_id = p.id))
+     FROM app.plans p";
+
+async fn plan_doc(tx: &mut Tx, id: Uuid) -> ApiResult<Value> {
+    sqlx::query_scalar(&format!("{PLAN} WHERE p.id = $1")).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(|| AppError::not_found().into())
+}
+
+fn check_plan_name(name: &str, errs: &mut Vec<FieldError>) {
+    if name.trim().is_empty() {
+        errs.push(FieldError::new("name", "required", "Give a name"));
+    }
+}
+
+/// Every plan, with how many organisations and employees are on it.
+pub async fn plans(mut v: Vendor) -> ApiResult<Json<Value>> {
+    let items: Vec<Value> = sqlx::query_scalar(&format!("{PLAN} ORDER BY p.state, p.name")).fetch_all(&mut *v.tx).await?;
+    v.tx.commit().await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewPlan {
+    code: String,
+    name: String,
+    includes_mobile_app: bool,
+}
+
+// shortcut: plan changes have no audit row: audit_log is per organisation and a plan belongs to none.
+// They are logged instead; add a platform audit table if vendor actions need a stored trail.
+pub async fn plan_create(mut v: Vendor, Body(raw): Body) -> ApiResult<Response> {
+    let req: NewPlan = parse(raw)?;
+    let code = req.code.trim().to_lowercase();
+    let mut errs = Vec::new();
+    if !(2..=30).contains(&code.len()) || !code.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        errs.push(FieldError::new("code", "invalid_value", "2 to 30 lower-case letters, digits or _"));
+    }
+    check_plan_name(&req.name, &mut errs);
+    if !errs.is_empty() {
+        return Err(AppError::validation(errs).into());
+    }
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app.plans WHERE code = $1)").bind(&code).fetch_one(&mut *v.tx).await?;
+    if taken {
+        return Err(AppError::validation(vec![FieldError::new("code", "taken", "Another plan already has this code")]).into());
+    }
+    let id: Uuid = sqlx::query_scalar("INSERT INTO app.plans (code, name, includes_mobile_app) VALUES ($1, $2, $3) RETURNING id")
+        .bind(&code)
+        .bind(req.name.trim())
+        .bind(req.includes_mobile_app)
+        .fetch_one(&mut *v.tx)
+        .await?;
+    let doc = plan_doc(&mut v.tx, id).await?;
+    v.tx.commit().await?;
+    tracing::info!(vendor_user = %v.id, plan = %id, code, "plan created");
+    Ok((StatusCode::CREATED, Json(doc)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanPatch {
+    name: Option<String>,
+    includes_mobile_app: Option<bool>,
+    state: Option<String>,
+}
+
+/// Rename, change what it includes, or retire it. A retired plan can't be picked for an organisation;
+/// organisations already on it keep it until moved.
+pub async fn plan_patch(mut v: Vendor, Path(id): Path<Uuid>, Body(raw): Body) -> ApiResult<Response> {
+    let req: PlanPatch = parse(raw)?;
+    let mut errs = Vec::new();
+    if let Some(n) = &req.name {
+        check_plan_name(n, &mut errs);
+    }
+    if req.state.as_deref().is_some_and(|s| s != "active" && s != "inactive") {
+        errs.push(FieldError::new("state", "invalid_value", "active or inactive"));
+    }
+    if !errs.is_empty() {
+        return Err(AppError::validation(errs).into());
+    }
+    let done = sqlx::query(
+        "UPDATE app.plans SET name = coalesce($2, name), includes_mobile_app = coalesce($3, includes_mobile_app),
+           state = coalesce($4::app.item_state, state), updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(req.name.as_deref().map(str::trim))
+    .bind(req.includes_mobile_app)
+    .bind(&req.state)
+    .execute(&mut *v.tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::not_found().into());
+    }
+    let doc = plan_doc(&mut v.tx, id).await?;
+    v.tx.commit().await?;
+    tracing::info!(vendor_user = %v.id, plan = %id, "plan updated");
+    Ok(Json(doc).into_response())
 }
 
 #[derive(Deserialize)]

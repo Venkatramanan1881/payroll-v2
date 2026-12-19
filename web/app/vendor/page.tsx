@@ -5,15 +5,16 @@ import { AccountMenu, ThemeToggle } from "@/components/Shell";
 import {
   Button,
   Card,
+  Code,
   ErrorBox,
   Field,
   Icon,
+  Kpi,
   Modal,
   PageHead,
   Pill,
   ReasonDialog,
   Select,
-  Skeleton,
   Table,
 } from "@/components/ui";
 import { api, tokens } from "@/lib/api";
@@ -38,6 +39,15 @@ const BEHAVIOURS = [
   { value: "block", label: "Block new joiners" },
   { value: "allow_and_alert", label: "Allow and alert" },
 ];
+
+// Operator dashboard: customer, usage and plan figures across every organisation (GET /vendor/dashboard).
+type Dash = {
+  summary: { orgs_total: number; orgs_active: number; orgs_suspended: number; orgs_new_this_month: number; licensed: number };
+  employees_total: number;
+  limits: { count: number; items: { id: string; short_code: string; name: string; employees: number; limit: number; behaviour: string; pct: number }[] };
+  plans: { code: string; name: string; orgs: number; employees: number }[];
+  recent: { id: string; short_code: string; name: string; plan: string; state: string; employees: number; created_at: string }[];
+};
 const blank = {
   short_code: "",
   name: "",
@@ -51,9 +61,10 @@ const blank = {
 export default function Vendor() {
   const router = useRouter();
   useEffect(() => {
-    if (!tokens.get()) router.replace("/login");
+    if (!tokens.get()) router.replace("/vendor/login");
   }, [router]);
   const orgs = useApi<{ items: Org[] }>("/vendor/organisations");
+  const dash = useApi<Dash>("/vendor/dashboard");
   const act = useAction();
   const [form, setForm] = useState<typeof blank | null>(null);
   const [edit, setEdit] = useState<Org | null>(null);
@@ -81,6 +92,7 @@ export default function Vendor() {
         setMade(form!.admin_email);
         setForm(null);
         orgs.reload();
+        dash.reload();
       });
   const save = () =>
     act
@@ -95,7 +107,7 @@ export default function Vendor() {
           },
         }),
       )
-      .then((r) => r && (setEdit(null), orgs.reload()));
+      .then((r) => r && (setEdit(null), orgs.reload(), dash.reload()));
   const toggle = (reason: string) =>
     act
       .run(() =>
@@ -104,7 +116,7 @@ export default function Vendor() {
           { version: flip!.version, body: { reason } },
         ),
       )
-      .then((r) => r && (setFlip(null), orgs.reload()));
+      .then((r) => r && (setFlip(null), orgs.reload(), dash.reload()));
   // Opens a 1-hour session in the organisation as its own administrator (logged in its audit log), then
   // switches this browser to it: the vendor session is replaced, so coming back means signing in again.
   const [entering, setEntering] = useState<string | null>(null);
@@ -120,24 +132,6 @@ export default function Vendor() {
       });
   };
   const list = orgs.data?.items;
-  const kpis = [
-    { l: "Organisations", v: list?.length, i: "domain" },
-    {
-      l: "Active",
-      v: list?.filter((o) => o.state === "active").length,
-      i: "check_circle",
-    },
-    {
-      l: "Suspended",
-      v: list?.filter((o) => o.state !== "active").length,
-      i: "block",
-    },
-    {
-      l: "Employees",
-      v: list?.reduce((n, o) => n + o.employee_count, 0),
-      i: "group",
-    },
-  ];
 
   return (
     <div className="portal">
@@ -149,7 +143,7 @@ export default function Vendor() {
           <b>Organisations</b>
         </div>
         <ThemeToggle />
-        <AccountMenu name="Vendor" sub="Vendor console" />
+        <AccountMenu name="Vendor" sub="Vendor console" signOutTo="/vendor/login" />
       </header>
       <main className="content">
         <PageHead
@@ -166,19 +160,8 @@ export default function Vendor() {
             New organisation
           </Button>
         </PageHead>
-        <div className="grid3 kpis4" style={{ marginBottom: 16 }}>
-          {kpis.map((k) => (
-            <div key={k.l} className="card kpi">
-              <div className="kpi-top">
-                <span>{k.l}</span>
-                <span className="tile">
-                  <Icon name={k.i} fill />
-                </span>
-              </div>
-              <div className="v">{list ? k.v : <Skeleton w={64} h={26} />}</div>
-            </div>
-          ))}
-        </div>
+        <ErrorBox error={dash.error} />
+        <VendorDashboard d={dash.data} />
         {made && (
           <div className="note" style={{ marginBottom: 16 }}>
             Organisation created. An invitation is queued for {made}.
@@ -414,6 +397,63 @@ export default function Vendor() {
           )}
         </ReasonDialog>
       </main>
+    </div>
+  );
+}
+
+/** Operator overview above the organisations list: customer, usage and plan figures. */
+function VendorDashboard({ d }: { d?: Dash | null }) {
+  const s = d?.summary;
+  const used = s && s.licensed > 0 ? Math.round((d!.employees_total * 100) / s.licensed) : 0;
+  const date = (t: string) => new Date(t).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  return (
+    <div className="stack" style={{ marginBottom: 20 }}>
+      <div className="grid3 kpis4">
+        <Kpi l="Organisations" v={s?.orgs_total ?? 0} i="domain" loading={!d}
+          sub={s ? `${s.orgs_active} active · ${s.orgs_suspended} suspended` : undefined} />
+        <Kpi l="Employees" v={d?.employees_total ?? 0} i="group" loading={!d}
+          sub={s ? `of ${s.licensed} licensed` : undefined} />
+        <Kpi l="Capacity used" v={d ? `${used}%` : 0} i="paid" loading={!d} sub="across all plans" />
+        <Kpi l="New this month" v={s?.orgs_new_this_month ?? 0} i="calendar_today" loading={!d} />
+      </div>
+      <div className="grid2">
+        <Card title={`Near employee limit${d && d.limits.count ? ` · ${d.limits.count}` : ""}`} pad={false}>
+          <Table fill={false} tools={false}
+            rows={d?.limits.items}
+            empty="No organisation is near its limit."
+            cols={[
+              { h: "Org", c: (r) => <span><Code>{r.short_code}</Code> {r.name}</span> },
+              { h: "Used", right: true, c: (r) => `${r.employees} / ${r.limit}` },
+              { h: "%", right: true, c: (r) => <span className={`pill ${r.pct >= 100 ? "bad" : "warn"}`}>{r.pct}%</span> },
+              { h: "On full", c: (r) => BEHAVIOURS.find((b) => b.value === r.behaviour)?.label ?? r.behaviour },
+            ]}
+          />
+        </Card>
+        <Card title="Plan mix" pad={false}>
+          <Table fill={false} tools={false}
+            rows={d?.plans}
+            empty="No active organisations yet."
+            cols={[
+              { h: "Plan", c: (r) => <span><b>{r.name}</b> <Code>{r.code}</Code></span> },
+              { h: "Orgs", right: true, c: (r) => r.orgs },
+              { h: "Employees", right: true, c: (r) => r.employees },
+            ]}
+          />
+        </Card>
+      </div>
+      <Card title="Newest organisations" pad={false}>
+        <Table fill={false} tools={false}
+          rows={d?.recent}
+          empty="No organisations yet."
+          cols={[
+            { h: "Org", c: (r) => <span><Code>{r.short_code}</Code> {r.name}</span> },
+            { h: "Plan", c: (r) => r.plan },
+            { h: "State", c: (r) => <Pill value={r.state} /> },
+            { h: "Employees", right: true, c: (r) => r.employees },
+            { h: "Added", c: (r) => date(r.created_at) },
+          ]}
+        />
+      </Card>
     </div>
   );
 }

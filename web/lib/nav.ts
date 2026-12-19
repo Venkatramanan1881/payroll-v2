@@ -1,9 +1,26 @@
 // Rail sections and their sub-pages. `perm`: shown when the user holds any of these (the server still checks).
 /** hidden: reached from a page (e.g. a Settings tile), not listed in the top bar or the menus; still in search. */
-export type NavPage = { href: string; label: string; icon: string; perm?: string[]; hidden?: boolean };
+/** self: a self-service ("My…") page, shown when the user has an employee context, whatever else their roles grant. */
+export type NavPage = { href: string; label: string; icon: string; perm?: string[]; hidden?: boolean; self?: boolean };
 export type NavSection = { key: string; label: string; icon: string; pages: NavPage[] };
 
 export const NAV: NavSection[] = [
+  // Self-service. Shown to anyone who is an employee; a manager or HR user who is also an employee sees it too.
+  {
+    key: "me",
+    label: "Me",
+    icon: "person",
+    pages: [
+      { href: "/portal", label: "My day", icon: "today", self: true },
+      { href: "/portal/attendance", label: "My attendance", icon: "calendar_month", self: true },
+      { href: "/portal/roster", label: "My roster", icon: "view_week", self: true },
+      { href: "/portal/requests", label: "My requests", icon: "assignment", self: true },
+      { href: "/portal/leave", label: "My leave", icon: "beach_access", self: true },
+      { href: "/portal/holidays", label: "My holidays", icon: "event", self: true },
+      { href: "/portal/profile", label: "My profile", icon: "person", self: true },
+      { href: "/portal/notifications", label: "My notifications", icon: "notifications", self: true, hidden: true },
+    ],
+  },
   { key: "home", label: "Dashboard", icon: "space_dashboard", pages: [{ href: "/", label: "Overview", icon: "space_dashboard" }] },
   {
     key: "employees",

@@ -238,18 +238,13 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             rows: scoped(
                 ctx,
                 &p,
-                &format!("jsonb_build_object('work_date', d.work_date, 'employee_id', e.id, {EMP}, 'branch', {BRANCH},
+                &format!("jsonb_build_object('work_date', d.work_date, 'employee_id', e.id, {EMP}, 'branch', b.short_code,
                     'category', CASE WHEN d.status IN ('absent', 'absent_pending') THEN 'absent' ELSE 'irregular' END,
-                    'department', (SELECT dp.name FROM app.departments dp WHERE dp.id = jv.department_id),
+                    'department', dp.name,
                     'shift', d.detail->'shift'->>'code', 'shift_start', d.detail->'shift'->>'start', 'shift_end', d.detail->'shift'->>'end',
                     'status', d.status, 'first_in', {fi}, 'last_out', {lo}, 'net_minutes', d.net_minutes,
                     'late_minutes', d.late_minutes, 'early_minutes', d.early_minutes,
-                    'absent_streak', CASE WHEN d.status IN ('absent', 'absent_pending') THEN (
-                        SELECT count(*) FROM app.day_results x WHERE x.employee_id = e.id AND x.is_current
-                          AND x.status IN ('absent', 'absent_pending') AND x.work_date <= d.work_date
-                          AND x.work_date > coalesce((SELECT max(y.work_date) FROM app.day_results y WHERE y.employee_id = e.id AND y.is_current
-                              AND y.work_date < d.work_date AND y.work_date >= d.work_date - 90
-                              AND y.status IN ('present', 'half_day', 'long_leave')), d.work_date - 90)) END,
+                    'absent_streak', s.streak,
                     'issues', array_to_string(array_remove(ARRAY[
                         CASE d.status WHEN 'absent' THEN 'Absent' WHEN 'absent_pending' THEN 'Absent (day still open)' WHEN 'half_day' THEN 'Half day' END,
                         CASE WHEN d.late_mark OR d.late_minutes > 0 THEN 'Late in' END,
@@ -260,12 +255,32 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
                         CASE WHEN 'no_roster' = ANY (d.flags) THEN 'No roster' END,
                         CASE WHEN 'flagged_punch' = ANY (d.flags) THEN 'Flagged punch' END,
                         CASE WHEN 'permission_suggested' = ANY (d.flags) THEN 'Permission suggested' END], NULL), ', '))",
-                    fi = local("d.first_in"), lo = local("d.last_out"), unpaid = "coalesce((d.detail->>'deduct_minutes')::int, 0)"),
-                days_join(&p),
+                    fi = "to_char(d.first_in AT TIME ZONE coalesce(b.time_zone, 'Asia/Kolkata'), 'HH24:MI')", lo = "to_char(d.last_out AT TIME ZONE coalesce(b.time_zone, 'Asia/Kolkata'), 'HH24:MI')", unpaid = "coalesce((d.detail->>'deduct_minutes')::int, 0)"),
+                |qb| {
+                    days_join(&p)(qb);
+                    // Branch and department once per row, and every absent streak in one pass over the range plus
+                    // the 90 days before it (a per-row lookup re-read each employee's history: ~10x slower).
+                    // `worked` counts worked days so far, so each run of absences after a worked day shares a value;
+                    // the frame keeps to the 90 days up to the date, as before.
+                    qb.push(
+                        " LEFT JOIN app.branches b ON b.id = d.branch_id
+                          LEFT JOIN app.departments dp ON dp.id = jv.department_id
+                          LEFT JOIN (SELECT g.employee_id, g.work_date,
+                              CASE WHEN g.status IN ('absent', 'absent_pending') THEN count(*) FILTER (WHERE g.status IN ('absent', 'absent_pending'))
+                                OVER (PARTITION BY g.employee_id, g.worked ORDER BY g.work_date RANGE BETWEEN '89 days' PRECEDING AND CURRENT ROW) END AS streak
+                            FROM (SELECT r.employee_id, r.work_date, r.status,
+                                count(*) FILTER (WHERE r.status IN ('present', 'half_day', 'long_leave')) OVER (PARTITION BY r.employee_id ORDER BY r.work_date) AS worked
+                              FROM app.day_results r WHERE r.is_current AND r.work_date BETWEEN ",
+                    )
+                    .push_bind(p.from - Duration::days(90))
+                    .push(" AND ")
+                    .push_bind(p.to)
+                    .push(") g) s ON s.employee_id = d.employee_id AND s.work_date = d.work_date");
+                },
                 "AND (d.status IN ('absent', 'absent_pending', 'half_day') OR d.late_mark OR d.early_mark OR d.late_minutes > 0 OR d.early_minutes > 0
                       OR d.flags && ARRAY['missed_punch', 'shift_not_detected', 'no_roster', 'flagged_punch', 'permission_suggested']
                       OR coalesce((d.detail->>'deduct_minutes')::int, 0) > 0)
-                 ORDER BY d.work_date, (d.status IN ('absent', 'absent_pending')) DESC, (SELECT b.short_code FROM app.branches b WHERE b.id = d.branch_id), e.employee_code",
+                 ORDER BY d.work_date, (d.status IN ('absent', 'absent_pending')) DESC, b.short_code, e.employee_code",
             )
             .await?,
         },
@@ -418,6 +433,29 @@ mod tests {
         assert_eq!(super::heading("net_minutes"), "Worked (min)");
         assert_eq!(super::heading("decided_by"), "Decided by");
         assert_eq!(super::heading("2026-11-01"), "2026-11-01");
+    }
+
+    /// Prints a checksum and the time of the Absentees report per organisation, to compare two versions of it
+    /// on real data: REPORT_ORGS=ARUVI,MSM REPORT_FROM=2026-11-26 REPORT_TO=2026-12-18 cargo test -p api absentees_checksum -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "needs DATABASE_URL"]
+    async fn absentees_checksum() {
+        use sha2::Digest;
+        dotenvy::dotenv().ok();
+        let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap()).await.unwrap();
+        let pairs = vec![("from".to_string(), std::env::var("REPORT_FROM").unwrap()), ("to".to_string(), std::env::var("REPORT_TO").unwrap())];
+        for code in std::env::var("REPORT_ORGS").unwrap().split(',') {
+            let org: uuid::Uuid = sqlx::query_scalar("SELECT app.org_id_for_short_code($1)").bind(code).fetch_one(&pool).await.unwrap();
+            let mut ctx = crate::ctx::Ctx::system(&pool, org).await.unwrap();
+            let all = crate::ctx::Scope { org: true, ..Default::default() };
+            ctx.grant("report.r1", all.clone());
+            ctx.grant("employee.view", all);
+            let t = std::time::Instant::now();
+            let r = super::build(&mut ctx, "absentees", &pairs).await.unwrap();
+            let ms = t.elapsed().as_millis();
+            let sum = sha2::Sha256::digest(serde_json::to_vec(&r.rows).unwrap());
+            println!("{code}: {} rows, {ms} ms, checksum {}", r.rows.len(), sum[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
+        }
     }
 }
 

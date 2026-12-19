@@ -31,7 +31,7 @@ async fn day(w: &World, emp: &str, date: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn shifts_and_roster_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -162,7 +162,7 @@ async fn post(w: &World, uri: &str, key: &str, body: Value) -> (StatusCode, Valu
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn holidays_and_optional_picks_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -301,7 +301,7 @@ async fn holidays_and_optional_picks_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn policy_sets_end_to_end() {
     let w = world().await;
     let (admin, hr) = (Some(w.admin.as_str()), Some(w.hr_blr.as_str()));
@@ -430,7 +430,7 @@ async fn policy_sets_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn fences_punches_and_reviews_end_to_end() {
     let w = world().await;
     let (admin, hr) = (Some(w.admin.as_str()), Some(w.hr_blr.as_str()));
@@ -576,7 +576,7 @@ async fn fences_punches_and_reviews_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn day_results_and_recalculation_end_to_end() {
     let w = world().await;
     let (admin, hr) = (Some(w.admin.as_str()), Some(w.hr_blr.as_str()));
@@ -754,7 +754,7 @@ async fn import_done(w: &World, uri: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn imports_notifications_and_reports_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -905,7 +905,7 @@ async fn employee_user(w: &World, employee: &str, name: &str, roles: &[&str]) ->
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn regularisation_and_corrections_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -1081,7 +1081,7 @@ async fn ask(w: &World, token: Option<&str>, key: &str, body: Value) -> (StatusC
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn shift_change_and_swap_requests_end_to_end() {
     let w = world().await;
     let reqs = "/v1/attendance/shift-requests";
@@ -1171,7 +1171,7 @@ async fn shift_change_and_swap_requests_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn shift_auto_detect_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -1250,7 +1250,7 @@ async fn shift_auto_detect_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn break_templates_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());

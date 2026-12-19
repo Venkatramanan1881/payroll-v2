@@ -17,7 +17,7 @@ use common::*;
 
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn employee_routes_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -94,13 +94,12 @@ async fn employee_routes_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn audit_rows_are_written() {
     let w = world().await;
     let (s, _, e) = call(&w, Method::POST, "/v1/employees", Some(&w.admin), &[("idempotency-key", "key-audit-001")], Some(new_employee(&w, "Asha", "+919800000003"))).await;
     assert_eq!(s, StatusCode::CREATED, "{e}");
-    dotenvy::dotenv().ok();
-    let pool = PgPool::connect(&std::env::var("DATABASE_URL").unwrap()).await.unwrap();
+    let pool = w.pool.clone();
     let id: Uuid = e["id"].as_str().unwrap().parse().unwrap();
     let row = sqlx::query(
         "SELECT (SELECT count(*) FROM app.audit_log WHERE target_id = $1 AND action = 'employee.create') AS audits,
@@ -114,7 +113,7 @@ async fn audit_rows_are_written() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn job_changes_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -183,7 +182,7 @@ async fn job_changes_end_to_end() {
 
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn status_requests_end_to_end() {
     let w = world().await;
     let (admin, hr) = (Some(w.admin.as_str()), Some(w.hr_blr.as_str()));
@@ -277,7 +276,7 @@ async fn status_requests_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn employee_details_end_to_end() {
     let w = world().await;
     let (admin, hr) = (Some(w.admin.as_str()), Some(w.hr_blr.as_str()));
@@ -373,7 +372,7 @@ async fn employee_details_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn sign_in_end_to_end() {
     let w = world().await;
     let post = |uri: &'static str, body: Value| call(&w, Method::POST, uri, None, &[], Some(body));
@@ -526,7 +525,7 @@ async fn sign_in_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn portal_access_end_to_end() {
     let w = world().await;
     let hr = Some(w.hr_blr.as_str());
@@ -626,7 +625,7 @@ async fn portal_access_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn org_structure_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -816,7 +815,7 @@ async fn org_structure_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn roles_and_users_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -944,7 +943,7 @@ async fn roles_and_users_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn status_due_job_end_to_end() {
     let w = world().await;
     let (admin, hr) = (Some(w.admin.as_str()), Some(w.hr_blr.as_str()));
@@ -1028,7 +1027,7 @@ async fn status_due_job_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn mail_and_outbox_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -1123,7 +1122,7 @@ async fn mail_and_outbox_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn vendor_console_end_to_end() {
     let w = world().await;
     let tag = Uuid::new_v4().simple().to_string()[..5].to_uppercase();
@@ -1282,7 +1281,7 @@ async fn finished(app: &axum::Router, token: &str, id: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn bulk_import_end_to_end() {
     let w = world().await;
     let dir = std::env::temp_dir().join(format!("payroll-files-{}", Uuid::new_v4().simple()));
@@ -1396,7 +1395,7 @@ async fn bulk_import_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn probation_reminders_and_cleanup_end_to_end() {
     let w = world().await;
     let jobs_token = "jobs-token-jobs-token-jobs-token-07";
@@ -1495,7 +1494,7 @@ async fn probation_reminders_and_cleanup_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn self_service_end_to_end() {
     let w = world().await;
     let admin = Some(w.admin.as_str());
@@ -1570,7 +1569,7 @@ async fn read_xlsx(bytes: Vec<u8>) -> Vec<Vec<String>> {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn reports_exports_audit_end_to_end() {
     let w = world().await;
     let dir = std::env::temp_dir().join(format!("payroll-files-{}", Uuid::new_v4().simple()));
@@ -1684,7 +1683,7 @@ async fn reports_exports_audit_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn sign_in_rate_limits() {
     let w = world().await;
     let from = |ip: String| [("x-forwarded-for", format!("203.0.113.9, {ip}"))];
@@ -1770,7 +1769,7 @@ async fn fan_out() {
 }
 
 #[tokio::test]
-#[ignore = "writes to the database in DATABASE_URL"]
+#[ignore = "writes to the test database in TEST_DATABASE_URL"]
 async fn locked_period_refuses_dated_changes() {
     let w = world().await;
     let admin = Some(w.admin.as_str());

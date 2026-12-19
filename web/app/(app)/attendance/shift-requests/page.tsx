@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button, Card, ErrorBox, fmtDate, fmtTime, PageHead, Pill, ReasonDialog, Table } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
-import { shiftAsk, ShiftRequest } from "@/app/portal/ShiftRequests";
+import { shiftAsk, ShiftRequest } from "@/app/(app)/portal/ShiftRequests";
 
 // Shift change and swap requests from the team (SW2, SW3). One approval of a swap changes both rosters (ATQ-12).
 export default function ShiftRequests() {

@@ -229,6 +229,12 @@ impl Ctx {
         self.grants.get(permission).cloned().ok_or_else(|| AppError::forbidden().into())
     }
 
+    /// Tests: give a system context a permission.
+    #[cfg(test)]
+    pub(crate) fn grant(&mut self, permission: &str, scope: Scope) {
+        self.grants.insert(permission.into(), scope);
+    }
+
     pub fn has(&self, permission: &str) -> bool {
         self.grants.contains_key(permission)
     }

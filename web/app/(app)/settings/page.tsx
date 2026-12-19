@@ -80,8 +80,7 @@ export default function SettingsHome() {
       title: "Leave",
       tiles: [
         can("leave.manage", "leave.approve") && { href: "/leave/types", icon: "beach_access", label: "Leave types", about: "Paid and unpaid leave, credits, carry forward and encashment", n: active(leaveTypes.data) },
-        can("attendance.policy.manage", "attendance.day.view") && { href: "/attendance/policies", icon: "rule", label: "Leave rules", about: "Approval steps, sandwich rule and punches on leave days (in each policy set)" },
-        can("employee.view", "org.settings.edit") && { href: "/org/settings", icon: "event_repeat", label: "Leave year", about: "The month the leave year starts (Employee settings)" },
+        can("employee.view", "org.settings.edit") && { href: "/org/settings?tab=OR", icon: "event_repeat", label: "Leave year", about: "The month the leave year starts (Employee settings → Organisation)" },
       ],
     },
     {
@@ -102,7 +101,7 @@ export default function SettingsHome() {
   const shown = groupsOf
     .map((g) => ({ ...g, tiles: (g.tiles.filter(Boolean) as T[]).filter((t) => !needle || `${t.label} ${t.about} ${g.title}`.toLowerCase().includes(needle)) }))
     .filter((g) => g.tiles.length);
-  // Small groups share a row (up to six tiles), so every row spans the page with tiles of one width.
+  // Small groups share a row (up to six tiles); a larger group wraps onto rows of six. Tiles keep one width throughout.
   const rows: (typeof shown)[] = [];
   for (const g of shown) {
     const last = rows[rows.length - 1];
@@ -142,7 +141,7 @@ export default function SettingsHome() {
         {rows.map((row) => (
           <div key={row.map((g) => g.title).join()} className="svc-row">
             {row.map((g) => (
-              <section key={g.title} style={{ "--n": g.tiles.length } as React.CSSProperties}>
+              <section key={g.title} style={{ "--n": Math.min(6, g.tiles.length) } as React.CSSProperties}>
                 <h2 className="set-head">{g.title}</h2>
                 <div className="svc-grid">{g.tiles.map((t) => <Tile key={t.href} {...t} />)}</div>
               </section>

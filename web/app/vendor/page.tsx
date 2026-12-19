@@ -172,6 +172,7 @@ export default function Vendor() {
         <PageHead
           title="Organisations"
         >
+          <Button icon="add" onClick={() => { act.setError(null); setPlanForm({ ...blankPlan }); }}>New plan</Button>
           <Button
             icon="add"
             kind="main"
@@ -252,9 +253,7 @@ export default function Vendor() {
           />
         </Card>
 
-        <PageHead title="Plans">
-          <Button icon="add" onClick={() => { act.setError(null); setPlanForm({ ...blankPlan }); }}>New plan</Button>
-        </PageHead>
+        <PageHead title="Plans" />
         <ErrorBox error={planList.error} />
         <Card pad={false}>
           <Table

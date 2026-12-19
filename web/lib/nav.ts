@@ -23,6 +23,25 @@ export const NAV: NavSection[] = [
   },
   { key: "home", label: "Dashboard", icon: "space_dashboard", pages: [{ href: "/", label: "Overview", icon: "space_dashboard" }] },
   {
+    key: "attendance",
+    label: "Attendance",
+    icon: "fingerprint",
+    pages: [
+      { href: "/attendance/days", label: "Daily attendance", icon: "today", perm: ["attendance.day.view"] },
+      { href: "/attendance/exceptions", label: "Daily review", icon: "fact_check", perm: ["attendance.day.view"] },
+      { href: "/attendance/shop", label: "Shop open & close", icon: "storefront", perm: ["attendance.shop.manage"] },
+      { href: "/attendance/regularisations", label: "Regularisations", icon: "assignment_turned_in", perm: ["attendance.regularisation.approve", "attendance.regularisation.request"] },
+      // Manual entries and overrides are a Daily review filter; attendance import is a button on Daily attendance.
+      { href: "/attendance/manual", label: "Manual attendance", icon: "edit_calendar", perm: ["attendance.punch.manual"], hidden: true },
+      { href: "/attendance/imports", label: "Attendance import", icon: "upload_file", perm: ["attendance.punch.import"], hidden: true },
+      // Punches and punch reviews are reached from the Daily review's filters; the pages stay for search.
+      { href: "/attendance/punches", label: "Punches", icon: "fingerprint", perm: ["attendance.punch.view"], hidden: true },
+      { href: "/attendance/reviews", label: "Punch reviews", icon: "rule", perm: ["attendance.punch.review"], hidden: true },
+      // shortcut: Waivers & outages hidden for now (page still at /attendance/waivers), add this line back when needed.
+      // { href: "/attendance/waivers", label: "Waivers & outages", icon: "healing", perm: ["attendance.waiver.manage", "attendance.outage.regularise"] },
+    ],
+  },
+  {
     key: "employees",
     label: "Employees",
     icon: "group",
@@ -53,25 +72,6 @@ export const NAV: NavSection[] = [
       { href: "/leave/permissions", label: "Permissions", icon: "more_time", perm: ["attendance.day.view"] },
       { href: "/leave/balances", label: "Leave balances", icon: "account_balance_wallet", perm: ["leave.approve", "leave.manage"] },
       { href: "/attendance/holidays", label: "Holidays", icon: "event", perm: ["attendance.roster.view", "attendance.calendar.manage", "attendance.optional_holiday.approve"] },
-    ],
-  },
-  {
-    key: "attendance",
-    label: "Attendance",
-    icon: "fingerprint",
-    pages: [
-      { href: "/attendance/days", label: "Daily attendance", icon: "today", perm: ["attendance.day.view"] },
-      { href: "/attendance/exceptions", label: "Daily review", icon: "fact_check", perm: ["attendance.day.view"] },
-      { href: "/attendance/shop", label: "Shop open & close", icon: "storefront", perm: ["attendance.shop.manage"] },
-      { href: "/attendance/regularisations", label: "Regularisations", icon: "assignment_turned_in", perm: ["attendance.regularisation.approve", "attendance.regularisation.request"] },
-      // Manual entries and overrides are a Daily review filter; attendance import is a button on Daily attendance.
-      { href: "/attendance/manual", label: "Manual attendance", icon: "edit_calendar", perm: ["attendance.punch.manual"], hidden: true },
-      { href: "/attendance/imports", label: "Attendance import", icon: "upload_file", perm: ["attendance.punch.import"], hidden: true },
-      // Punches and punch reviews are reached from the Daily review's filters; the pages stay for search.
-      { href: "/attendance/punches", label: "Punches", icon: "fingerprint", perm: ["attendance.punch.view"], hidden: true },
-      { href: "/attendance/reviews", label: "Punch reviews", icon: "rule", perm: ["attendance.punch.review"], hidden: true },
-      // shortcut: Waivers & outages hidden for now (page still at /attendance/waivers), add this line back when needed.
-      // { href: "/attendance/waivers", label: "Waivers & outages", icon: "healing", perm: ["attendance.waiver.manage", "attendance.outage.regularise"] },
     ],
   },
   {

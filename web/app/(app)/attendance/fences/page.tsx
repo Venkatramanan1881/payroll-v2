@@ -4,6 +4,9 @@ import { Button, Card, ErrorBox, Field, fmtDate, Modal, PageHead, Pill, Select, 
 import { api } from "@/lib/api";
 import { useAction, useApi } from "@/lib/hooks";
 import { useBranches } from "@/lib/lookups";
+import dynamic from "next/dynamic";
+
+const MapPicker = dynamic(() => import("@/components/MapPicker").then((m) => m.MapPicker), { ssr: false });
 
 type Fence = { id: string; branch_id: string; name: string; state: string; version: number; latitude: number; longitude: number; radius_m: number; valid_from: string };
 
@@ -74,13 +77,21 @@ function EditFence({ branch, fence, onClose, onDone }: { branch: string; fence: 
           onClose();
         }
       });
-  const here = () => navigator.geolocation?.getCurrentPosition((p) => setF({ ...f, latitude: p.coords.latitude.toFixed(6), longitude: p.coords.longitude.toFixed(6) }));
+  const here = () => navigator.geolocation?.getCurrentPosition((p) => setF((x) => ({ ...x, latitude: p.coords.latitude.toFixed(6), longitude: p.coords.longitude.toFixed(6) })));
   return (
     <Modal open title={fence.id ? "Edit fence" : "New fence"} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Save</Button></>}>
       {fence.id && fence.state === "active" && <div className="note">The fence is active: a change starts a new version from now.</div>}
       <div className="grid2">
         <Field label="Name" name="name" error={act.error}><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Radius (20–5,000 m)" name="radius_m" error={act.error}><input type="number" value={f.radius_m} onChange={(e) => setF({ ...f, radius_m: e.target.value })} /></Field>
+      </div>
+      <MapPicker
+        lat={f.latitude === "" ? null : Number(f.latitude)}
+        lng={f.longitude === "" ? null : Number(f.longitude)}
+        radius={Number(f.radius_m) || 0}
+        onPick={(la, ln) => setF((x) => ({ ...x, latitude: la.toFixed(6), longitude: ln.toFixed(6) }))}
+      />
+      <div className="grid2">
         <Field label="Latitude" name="latitude" error={act.error}><input type="number" step="any" value={f.latitude} onChange={(e) => setF({ ...f, latitude: e.target.value })} /></Field>
         <Field label="Longitude" name="longitude" error={act.error}><input type="number" step="any" value={f.longitude} onChange={(e) => setF({ ...f, longitude: e.target.value })} /></Field>
       </div>

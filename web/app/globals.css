@@ -819,8 +819,9 @@ td:hover > .rcell { border-color: var(--accent); }
 .set-search:focus-within { border-color: var(--ring); }
 .set-search > .ms { color: var(--muted); }
 .set-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 10px 0; outline: none; box-shadow: none; }
-.svc-row { display: flex; gap: 12px; }
-.svc-row > section { flex: var(--n) 1 0; min-width: 0; }
+/* Every row is six equal columns; a group spans one column per tile (six at most, then it wraps), so all tiles share one width. */
+.svc-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.svc-row > section { grid-column: span var(--n); min-width: 0; }
 .svc-grid { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 12px; }
 .svc-tile { position: relative; min-height: 148px; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 12px; padding: 14px 10px; color: inherit; text-align: center; transition: border-color .15s, transform .15s; }
@@ -830,8 +831,8 @@ td:hover > .rcell { border-color: var(--accent); }
 .svc-icon .ms { font-size: 28px; }
 .svc-n { position: absolute; top: 8px; right: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
 @media (max-width: 900px) {
-  .svc-row { flex-direction: column; gap: 24px; }
-  .svc-row > section { flex: none; }
+  .svc-row { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .svc-row > section { grid-column: auto; }
   .svc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
@@ -1104,3 +1105,12 @@ input[type="checkbox"]:active:not(:disabled) { transform: scale(.92); }
 .meter > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .meter.warn > span { background: var(--warn); }
 .meter.bad > span { background: var(--bad); }
+
+/* Geo-fence map: address results, the map, a CSS pin (no marker images) and the radius ring. */
+.map-box { height: 320px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); z-index: 0; }
+.map-hits { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.map-hits button { display: flex; gap: 8px; align-items: flex-start; text-align: left; padding: 8px 12px; background: transparent; border: 0; color: inherit; font-size: 13px; cursor: pointer; }
+.map-hits button + button { border-top: 1px solid var(--divider); }
+.map-hits button:hover { background: var(--tint); }
+.map-pin span { display: block; width: 28px; height: 28px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #7c3aed; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.leaflet-interactive.map-ring { stroke: #7c3aed; fill: #7c3aed; }

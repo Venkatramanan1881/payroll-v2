@@ -33,7 +33,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="auth-form pin-page signin">
         <GlowDots />
         <ThemeToggle />
-        <div className="card auth-box pin-card">
+        <div className="card auth-box pin-card glass">
           <div className="brand-row">
             <span className="logo">HR</span>
             HRMS

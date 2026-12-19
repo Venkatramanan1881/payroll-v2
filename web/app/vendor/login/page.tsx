@@ -11,7 +11,7 @@ export default function VendorLogin() {
     <div className="auth-form signin">
       <GlowDots />
       <ThemeToggle />
-      <div className="auth-box">
+      <div className="auth-box glass">
         <div className="brand-row">
           <span className="logo">HR</span>
           HRMS

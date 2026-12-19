@@ -27,6 +27,9 @@ export default function Login() {
   return (
     <div className="auth signin">
       <GlowDots />
+      <ThemeToggle />
+      {/* One frosted glass panel over the dots: the glow shows through it as the cursor passes behind. */}
+      <div className="auth-glass glass">
       <section className="auth-brand" aria-hidden>
         <div className="brand-row">
           <span className="logo">HR</span>
@@ -48,7 +51,6 @@ export default function Login() {
       </section>
 
       <section className="auth-form">
-        <ThemeToggle />
         <div className="auth-box">
           <div>
             <h1>Welcome back</h1>
@@ -66,6 +68,7 @@ export default function Login() {
           <p className="auth-help">Trouble signing in? Ask your HR or system administrator.</p>
         </div>
       </section>
+      </div>
     </div>
   );
 }

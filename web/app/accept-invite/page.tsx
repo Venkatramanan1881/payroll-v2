@@ -89,7 +89,7 @@ function Invite() {
     <div className="auth-form signin">
       <GlowDots />
       <ThemeToggle />
-      <div className="auth-box" style={{ maxWidth: 440 }}>
+      <div className="auth-box glass" style={{ maxWidth: 480 }}>
         <div className="brand-row">
           <span className="logo">HR</span>
           HRMS

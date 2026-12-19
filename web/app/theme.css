@@ -297,8 +297,11 @@
   /* The dot grid, and the dots lit up around the cursor. */
   --dot: rgba(255, 255, 255, 0.16);
   --dot-lit: rgba(167, 150, 255, 0.55);
-  --dot-halo: rgba(139, 124, 246, 0.05);
+  --dot-halo: rgba(139, 124, 246, 0.12);
   --dot-shadow: rgba(139, 124, 246, 0.15);
+  --glass-bg: rgba(12, 12, 16, 0.42);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color-scheme: dark;
 }
 [data-theme="light"] .signin {
@@ -329,5 +332,8 @@
   --dot-lit: rgba(124, 92, 246, 0.95);
   --dot-halo: rgba(124, 92, 246, 0.08);
   --dot-shadow: rgba(124, 92, 246, 0.95);
+  --glass-bg: rgba(255, 255, 255, 0.5);
+  --glass-border: rgba(0, 0, 0, 0.08);
+  --glass-shadow: 0 30px 80px rgba(60, 40, 140, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   color-scheme: light;
 }

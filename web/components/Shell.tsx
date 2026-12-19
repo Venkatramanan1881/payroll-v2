@@ -1,4 +1,5 @@
 "use client";
+import { GlowDots } from "@/components/GlowDots";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -108,6 +109,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="shell">
+      <GlowDots className="app-dots" />
       <nav className="rail" aria-label="Sections">
         <Link href={isEmp ? "/portal" : "/"} className="logo" aria-label="HRMS home">HR</Link>
         <div className="rail-sep" />

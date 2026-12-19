@@ -6,11 +6,10 @@ body {
   background: var(--page);
   color: var(--text);
   font: 400 15px/1.5 "Google Sans", "Google Sans Text", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* The theme's soft glows; the dot grid on top is a canvas (components/GlowDots.tsx). */
   background-image:
     radial-gradient(900px 520px at 100% 0%, var(--glow-a), transparent 70%),
-    radial-gradient(760px 560px at 0% 100%, var(--glow-b), transparent 70%),
-    radial-gradient(var(--dots) 1px, transparent 1px);
-  background-size: auto, auto, 20px 20px;
+    radial-gradient(760px 560px at 0% 100%, var(--glow-b), transparent 70%);
   background-attachment: fixed;
 }
 a { color: var(--accent-text); text-decoration: none; }
@@ -36,6 +35,8 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 .ms.fill { font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24; }
 
 /* Shell: 76px icon rail, 264px flyout, sticky top bar */
+/* The app's dot grid: fixed behind the rail and pages; dots rise around the cursor. */
+.app-dots { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; display: block; }
 .shell { display: grid; grid-template-columns: 76px 1fr; min-height: 100vh; }
 .rail { position: sticky; top: 0; height: 100vh; background: var(--rail); border-right: 1px solid var(--rail-border);
   display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; z-index: 30; backdrop-filter: blur(12px); }
@@ -108,6 +109,8 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 
 /* Cards and KPI tiles */
 .card { background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; box-shadow: var(--shadow); min-width: 0; }
+/* In the app, page cards are frosted glass so the dot glow shows softly through them (menus stay solid). */
+.content .card:not(.menu) { background: color-mix(in srgb, var(--card) 80%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--divider); flex-wrap: wrap; }
 .card-head h2 { font-size: 16px; }
 .card-body { padding: 20px; }

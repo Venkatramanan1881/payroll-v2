@@ -8,11 +8,12 @@ const LIFT = 10; // how far the nearest dots rise, px
 const GROW = 2.3; // how much bigger the nearest dots get (times)
 
 /**
- * The sign-in pages' dot grid, on a canvas. Around the cursor the dots rise and grow into a soft violet bump,
- * then settle back when it moves on. Colours come from the .signin tokens (--dot, --dot-lit, --dot-halo, --dot-shadow, --page),
- * so it follows light and dark. Put it first inside a `.signin` box.
+ * The dot grid behind the sign-in pages and the app, on a canvas. Around the cursor the dots rise and grow into a soft violet bump,
+ * then settle back when it moves on. Colours come from the .signin tokens (--dot, --dot-lit, --dot-halo, --dot-shadow),
+ * so it follows light and dark and, in the app, the organisation's colour theme. On the sign-in pages put it first
+ * inside a `.signin` box; in the app the Shell renders it fixed behind everything (`className="app-dots"`).
  */
-export function GlowDots() {
+export function GlowDots({ className = "glow-dots" }: { className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const cv = ref.current;
@@ -27,9 +28,16 @@ export function GlowDots() {
     const now = { x: -1e4, y: -1e4, on: 0 };
     let frame = 0;
 
+    // The tokens may be color-mix() of the theme's colours: let the browser resolve them to plain rgb().
+    const probe = document.createElement("i");
+    probe.style.display = "none";
+    cv.parentElement?.appendChild(probe);
+    const pick = (token: string) => {
+      probe.style.color = `var(${token})`;
+      return getComputedStyle(probe).color;
+    };
     const readColors = () => {
-      const s = getComputedStyle(cv);
-      colors = { dot: s.getPropertyValue("--dot").trim(), lit: s.getPropertyValue("--dot-lit").trim(), halo: s.getPropertyValue("--dot-halo").trim(), shadow: s.getPropertyValue("--dot-shadow").trim(), page: s.getPropertyValue("--page").trim() };
+      colors = { dot: pick("--dot"), lit: pick("--dot-lit"), halo: pick("--dot-halo"), shadow: pick("--dot-shadow"), page: "" };
       // One tile of the plain grid, repeated: far cheaper than drawing every dot each frame.
       const tile = document.createElement("canvas");
       tile.width = tile.height = Math.round(GAP * dpr);
@@ -63,7 +71,9 @@ export function GlowDots() {
       const x0 = Math.floor((cx - REACH) / GAP), x1 = Math.ceil((cx + REACH) / GAP);
       const y0 = Math.floor((cy - REACH) / GAP), y1 = Math.ceil((cy + REACH) / GAP);
       const raised: [number, number, number, number, number][] = [];
-      ctx.fillStyle = colors.page;
+      // Clear the flat dots that rise, whatever is behind the canvas (page colour or the theme's glows).
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = "#000";
       for (let i = x0; i <= x1; i++) {
         for (let j = y0; j <= y1; j++) {
           const px = i * GAP + GAP / 2, py = j * GAP + GAP / 2;
@@ -80,6 +90,7 @@ export function GlowDots() {
           raised.push([px + (d ? (dx / d) * push : 0), py + (d ? (dy / d) * push : 0) - lift, DOT * (1 + (still ? 0.6 : GROW) * e), e, lift]);
         }
       }
+      ctx.globalCompositeOperation = "source-over";
       // Farthest first, so the highest dots sit on top.
       raised.sort((a, b) => a[3] - b[3]);
       // A raised dot casts a soft violet shadow below it, so it reads as floating above the page.
@@ -145,7 +156,8 @@ export function GlowDots() {
       window.removeEventListener("pointermove", move);
       document.documentElement.removeEventListener("pointerleave", leave);
       if (frame) cancelAnimationFrame(frame);
+      probe.remove();
     };
   }, []);
-  return <canvas ref={ref} className="glow-dots" aria-hidden />;
+  return <canvas ref={ref} className={className} aria-hidden />;
 }

@@ -263,6 +263,21 @@
   --brand-panel: var(--c);
 }
 
+/* ---------- the dot grid behind the app (components/GlowDots.tsx) ----------
+ * Plain dots in the text colour; the dots that rise around the cursor take the theme's accent colour. */
+:root {
+  --dot: color-mix(in srgb, var(--text) 13%, transparent);
+  --dot-lit: color-mix(in srgb, var(--accent) 55%, transparent);
+  --dot-halo: color-mix(in srgb, var(--accent) 9%, transparent);
+  --dot-shadow: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+[data-theme="light"] {
+  --dot: color-mix(in srgb, var(--text) 13%, transparent);
+  --dot-lit: color-mix(in srgb, var(--accent) 90%, transparent);
+  --dot-halo: color-mix(in srgb, var(--accent) 7%, transparent);
+  --dot-shadow: color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
 /* ---------- sign-in pages: always black, white and violet ----------
  * Fixed whatever colour theme the organisation picked (the palette remembered in this browser), so the
  * sign-in looks the same for everyone. Light/dark still follows the toggle. */

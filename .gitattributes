@@ -1,0 +1,4 @@
+# Migration files must keep the exact bytes the databases applied (sqlx checks each file's checksum).
+# Production applied 0016 with CRLF line endings and every other migration with LF.
+backend/crates/db/migrations/*.sql text eol=lf
+backend/crates/db/migrations/0016_attendance_seed.up.sql text eol=crlf

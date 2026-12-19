@@ -1,0 +1,61 @@
+# Staging and production
+
+| | Production | Staging |
+|---|---|---|
+| Address | https://payroll.probeyond.in | the `payroll-web-staging` Cloud Run address |
+| API / web (Cloud Run) | `payroll-api`, `payroll-web` | `payroll-api-staging`, `payroll-web-staging` |
+| Database | Supabase, paid organisation (secret `DATABASE_URL`) | Supabase free plan, separate organisation (secret `STAGING_DATABASE_URL`) |
+| Other secrets | `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `JOBS_TOKEN`, `FIREBASE_API_KEY` | `STAGING_*` copies with their own values: a staging login never works on production |
+| Email | Firebase sign-in links | none: staging never writes to anyone |
+| Background jobs | Cloud Scheduler | in-process every 60 s while an instance is up (`OUTBOX_POLL_SECS`) |
+| Data | real clients | demo data only, never real client personal data |
+
+Everything runs in Google Cloud project `payroll-516415`, region `asia-south1`. Run the scripts from Git Bash at
+the repository root, signed in with `gcloud`.
+
+## Shipping a module
+
+1. Build it on its own branch.
+2. If it changes the database: `deploy/migrate.sh staging --apply`.
+3. `deploy/deploy.sh staging all` and test it on staging.
+4. Merge into `main`.
+5. If it changes the database: `deploy/migrate.sh prod --apply`. This backs production up first
+   (`db-backup/prod-<date-time>/`) and asks you to type `prod`.
+6. `deploy/deploy.sh prod all`. The API goes first. Each new revision starts with no traffic, is checked, and
+   only then takes over; the script prints the command to roll back.
+
+Deploying code never changes data. Only migrations do, so:
+
+- **Migrations only add.** New tables, columns and functions are fine. Don't drop or rename anything the running
+  app still uses: remove it in a later release, once no deployed code reads it.
+- **Back up before every production migration.** `migrate.sh prod --apply` does this; Supabase's daily backups
+  are a second copy.
+- **Rolling back** the app takes seconds (`gcloud run services update-traffic <service> --to-revisions <rev>=100`).
+  The database doesn't roll back, which is why migrations only add.
+
+## Migration files keep their exact bytes
+
+The databases store a checksum of each migration file and refuse to run if a file has changed. `.gitattributes`
+pins their line endings to what production applied (0016 CRLF, all others LF), whatever `core.autocrlf` says.
+Never edit a migration that has been applied anywhere: add a new one.
+
+## Rebuilding the staging database
+
+Staging can be thrown away and rebuilt at any time:
+
+1. In Supabase, reset the project (or create a new free one and update the `STAGING_DATABASE_URL` secret).
+2. `deploy/migrate.sh staging --apply`
+3. In the Supabase SQL editor, run once: `GRANT app_api, app_outbox, app_vendor TO postgres WITH INHERIT FALSE, SET TRUE;`
+   (without it every request fails with "permission denied to set role").
+4. Redeploy the staging API (`deploy/deploy.sh staging api`) so it reconnects.
+5. Create a vendor account (`cargo run -p api --bin vendor_user` with staging's `DATABASE_URL`, `JWT_SECRET` and
+   `TOTP_ENCRYPTION_KEY`), then a demo organisation from the staging vendor console.
+
+A free Supabase project pauses after about a week unused: restore it from the Supabase dashboard.
+
+## Restoring production from a backup
+
+`db-backup/prod-<date-time>/` holds one CSV per table and `manifest.json` with the migration version and the
+order to load the tables in. To restore into an empty database: run the migrations up to that version, then, in
+one transaction, disable the guard triggers (`reject_change`), `COPY ... FROM` each CSV in the manifest's order,
+and re-enable the triggers before committing.

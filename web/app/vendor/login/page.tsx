@@ -1,4 +1,5 @@
 "use client";
+import { GlowDots } from "@/components/GlowDots";
 import { ThemeToggle } from "@/components/Shell";
 import { StaffSignIn } from "@/components/StaffSignIn";
 import { Icon } from "@/components/ui";
@@ -7,12 +8,13 @@ import { Icon } from "@/components/ui";
 // vendor accounts are cross-organisation and never carry a single-org scope.
 export default function VendorLogin() {
   return (
-    <div className="auth-form" style={{ minHeight: "100dvh" }}>
+    <div className="auth-form signin">
+      <GlowDots />
       <ThemeToggle />
       <div className="auth-box">
         <div className="brand-row">
-          <span className="logo">PL</span>
-          PayLedger
+          <span className="logo">HR</span>
+          HRMS
         </div>
         <div>
           <span className="tile"><Icon name="shield_person" fill /></span>

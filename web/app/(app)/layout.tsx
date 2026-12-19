@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { GlowDots } from "@/components/GlowDots";
 import { Shell, signOut, ThemeToggle } from "@/components/Shell";
 import { Button, ErrorBox, Icon, Loading } from "@/components/ui";
 import { api, ApiError, tokens } from "@/lib/api";
@@ -29,12 +30,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // An employee who signed in with a temporary PIN sets their own before anything else.
   if (error?.code === "pin_change_required")
     return (
-      <div className="auth-form pin-page">
+      <div className="auth-form pin-page signin">
+        <GlowDots />
         <ThemeToggle />
         <div className="card auth-box pin-card">
           <div className="brand-row">
-            <span className="logo">PL</span>
-            PayLedger
+            <span className="logo">HR</span>
+            HRMS
           </div>
           <span className="tile"><Icon name="lock_reset" fill /></span>
           <div>

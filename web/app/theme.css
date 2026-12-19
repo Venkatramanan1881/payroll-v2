@@ -262,3 +262,70 @@
   --good-bg: color-mix(in srgb, var(--c) 10%, transparent);
   --brand-panel: var(--c);
 }
+
+/* ---------- sign-in pages: always black, white and violet ----------
+ * Fixed whatever colour theme the organisation picked (the palette remembered in this browser), so the
+ * sign-in looks the same for everyone. Light/dark still follows the toggle. */
+.signin {
+  --page: #000000;
+  --card: #0a0a0a;
+  --card-border: #262626;
+  --input: #141414;
+  --input-hover: #1c1c1c;
+  --border: #262626;
+  --divider: #1c1c1c;
+  --text: #ffffff;
+  --label: #d6d6d6;
+  --muted: #8f8f8f;
+  --accent: #8b7cf6;
+  --accent-text: #c3b9ff;
+  --on-accent: #ffffff;
+  --tint: rgba(139, 124, 246, 0.16);
+  --tint-strong: rgba(139, 124, 246, 0.24);
+  --ring: rgba(139, 124, 246, 0.4);
+  --main-bg: #8b7cf6;
+  --main-fg: #ffffff;
+  --main-glow: 0 0 0 1px rgba(139, 124, 246, 0.6), 0 0 22px rgba(139, 124, 246, 0.35);
+  --btn-bg: transparent;
+  --ghost-border: #2e2e2e;
+  --logo-bg: #ffffff;
+  --logo-fg: #000000;
+  --tab-on-bg: #8b7cf6;
+  --tab-on-fg: #ffffff;
+  --spin: #8b7cf6;
+  --shadow: none;
+  /* The dot grid, and the dots lit up around the cursor. */
+  --dot: rgba(255, 255, 255, 0.13);
+  --dot-lit: rgba(167, 150, 255, 0.95);
+  --dot-halo: rgba(139, 124, 246, 0.10);
+  color-scheme: dark;
+}
+[data-theme="light"] .signin {
+  --page: #ffffff;
+  --card: #ffffff;
+  --card-border: #e6e6e6;
+  --input: #f3f3f4;
+  --input-hover: #ebebed;
+  --border: #e6e6e6;
+  --divider: #efefef;
+  --text: #0a0a0a;
+  --label: #333333;
+  --muted: #6b6b6b;
+  --accent: #7c5cf6;
+  --accent-text: #5b3fd9;
+  --tint: rgba(124, 92, 246, 0.1);
+  --tint-strong: rgba(124, 92, 246, 0.16);
+  --ring: rgba(124, 92, 246, 0.3);
+  --main-bg: #7c5cf6;
+  --main-glow: 0 0 0 1px rgba(124, 92, 246, 0.5), 0 0 22px rgba(124, 92, 246, 0.25);
+  --btn-bg: #ffffff;
+  --ghost-border: #dcdcdc;
+  --logo-bg: #0a0a0a;
+  --logo-fg: #ffffff;
+  --tab-on-bg: #7c5cf6;
+  --spin: #7c5cf6;
+  --dot: rgba(0, 0, 0, 0.13);
+  --dot-lit: rgba(124, 92, 246, 0.95);
+  --dot-halo: rgba(124, 92, 246, 0.08);
+  color-scheme: light;
+}

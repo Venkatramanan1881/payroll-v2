@@ -1,4 +1,4 @@
-/* Layout and components (PayLedger / Huly design). Colours live in theme.css only. */
+/* Layout and components (HRMS / Huly design). Colours live in theme.css only. */
 
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
@@ -305,31 +305,38 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 .phone input, .phone input:focus, .phone input:hover { border: 0; box-shadow: none; background: transparent !important; }
 .field.bad .phone { border-color: var(--bad); }
 
-/* Sign-in: brand panel + form */
-.auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
-.auth-brand { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 40px; padding: 48px 56px;
-  background: var(--brand-panel); color: #fff; border-right: 1px solid var(--border); }
-[data-theme="light"] .auth-brand { color: #fff; }
-.auth-brand::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-  background-image: radial-gradient(rgba(255,255,255,.08) 1px, transparent 1px); background-size: 22px 22px;
-  mask-image: radial-gradient(ellipse at 30% 40%, #000 20%, transparent 75%); }
-.auth-brand > * { position: relative; z-index: 1; }
+/* Sign-in: brand text + form on one dotted background (colours: .signin in theme.css) */
+.signin { position: relative; isolation: isolate; min-height: 100dvh; background: var(--page); color: var(--text); }
+/* The dots, and a brighter violet copy shown only in a circle around the cursor (GlowDots sets --mx / --my). */
+.glow-dots { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; --mx: -1000px; --my: -1000px; }
+.glow-dots::before, .glow-dots::after { content: ""; position: absolute; inset: 0; background-size: 22px 22px; background-position: 11px 11px; }
+.glow-dots::before { background-image: radial-gradient(var(--dot) 1px, transparent 1.4px); }
+.glow-dots::after {
+  background-image: radial-gradient(var(--dot-lit) 1.6px, transparent 2.1px), radial-gradient(circle 240px at var(--mx) var(--my), var(--dot-halo), transparent 70%);
+  background-size: 22px 22px, 100% 100%; background-position: 11px 11px, 0 0;
+  -webkit-mask-image: radial-gradient(circle 200px at var(--mx) var(--my), #000 0%, rgba(0,0,0,.6) 50%, transparent 100%);
+  mask-image: radial-gradient(circle 200px at var(--mx) var(--my), #000 0%, rgba(0,0,0,.6) 50%, transparent 100%);
+  opacity: var(--glow-on, 0); transition: opacity .3s;
+}
+.auth { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+.auth-brand { display: flex; flex-direction: column; justify-content: space-between; gap: 40px; padding: 48px 56px; }
 .brand-row { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; }
-.brand-row .logo { background: #fff; color: #000; cursor: default; }
+.brand-row .logo { background: var(--logo-bg); color: var(--logo-fg); cursor: default; }
 .auth-brand h2 { font-size: clamp(30px, 3.4vw, 44px); line-height: 1.12; letter-spacing: -0.03em; max-width: 520px; }
-.auth-brand .lead { margin: 14px 0 0; font-size: 16px; color: rgba(255,255,255,.66); max-width: 460px; }
+.auth-brand h2 em { font-style: normal; color: var(--accent-text); }
+.auth-brand .lead { margin: 14px 0 0; font-size: 16px; color: var(--muted); max-width: 460px; }
 .auth-points { list-style: none; margin: 32px 0 0; padding: 0; display: grid; gap: 16px; max-width: 460px; }
-.auth-points li { display: flex; gap: 14px; align-items: flex-start; font-size: 14px; color: rgba(255,255,255,.75); }
-.auth-points b { display: block; color: #fff; font-weight: 600; font-size: 15px; }
-.auth-points .tile { background: rgba(255,255,255,.08); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
-.auth-brand footer { font-size: 12px; color: rgba(255,255,255,.45); }
+.auth-points li { display: flex; gap: 14px; align-items: flex-start; font-size: 14px; color: var(--muted); }
+.auth-points b { display: block; color: var(--text); font-weight: 600; font-size: 15px; }
+.auth-points .tile { background: var(--tint); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--tint-strong); }
+.auth-brand footer { font-size: 12px; color: var(--muted); }
 .auth-form { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 40px 24px; position: relative; }
 .auth-form .theme-toggle { position: absolute; top: 20px; right: 20px; }
 .auth-box { width: min(400px, 100%); display: flex; flex-direction: column; gap: 20px; }
 .auth-box h1 { font-size: 28px; letter-spacing: -0.02em; }
 .auth-box .tabs { display: flex; }
 .auth-box .tabs button { flex: 1; }
-.auth-box .btn.main { height: 44px; }
+.auth-box .btn.main { height: 44px; box-shadow: var(--main-glow); }
 .auth-help { font-size: 12px; color: var(--muted); text-align: center; }
 
 @media (max-width: 960px) {
@@ -384,7 +391,7 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 @media (max-width: 767px) { .halves { grid-template-columns: 1fr; } }
 .kpis4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 
-/* Employee profile (PayLedger profile: hero card, quick facts, tabs, info cards) */
+/* Employee profile (HRMS profile: hero card, quick facts, tabs, info cards) */
 .profile-hero { padding: 0; margin-bottom: 16px; overflow: hidden; }
 .profile-top { display: flex; align-items: center; gap: 18px; padding: 22px 24px; flex-wrap: wrap;
   background: linear-gradient(120deg, var(--tint) 0%, transparent 60%); }
@@ -421,7 +428,7 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
   .profile-facts > div + div { border-left: 0; border-top: 1px solid var(--divider); }
 }
 
-/* Exceptions list (PayLedger style rows) */
+/* Exceptions list (HRMS style rows) */
 .exc-list > .exc-row { display: flex; justify-content: space-between; align-items: center; gap: 12px 16px; padding: 16px 20px; flex-wrap: wrap; }
 .exc-list > .exc-row + .exc-row { border-top: 1px solid var(--divider); }
 .exc-row p { margin: 6px 0 0; }

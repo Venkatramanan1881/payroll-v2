@@ -2,6 +2,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import QRCode from "qrcode";
 import { Suspense, useEffect, useState } from "react";
+import { GlowDots } from "@/components/GlowDots";
 import { ThemeToggle } from "@/components/Shell";
 import { IconInput } from "@/components/StaffSignIn";
 import { Button, Code, ErrorBox, Field, Icon } from "@/components/ui";
@@ -85,12 +86,13 @@ function Invite() {
   );
 
   return (
-    <div className="auth-form" style={{ minHeight: "100dvh" }}>
+    <div className="auth-form signin">
+      <GlowDots />
       <ThemeToggle />
       <div className="auth-box" style={{ maxWidth: 440 }}>
         <div className="brand-row">
-          <span className="logo">PL</span>
-          PayLedger
+          <span className="logo">HR</span>
+          HRMS
         </div>
         <div>
           <span className="tile"><Icon name="how_to_reg" fill /></span>

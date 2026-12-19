@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { GlowDots } from "@/components/GlowDots";
 import { ThemeToggle } from "@/components/Shell";
 import { IconInput, StaffSignIn } from "@/components/StaffSignIn";
 import { Button, ErrorBox, Field, Icon, Tabs } from "@/components/ui";
@@ -24,14 +25,15 @@ const POINTS = [
 export default function Login() {
   const [method, setMethod] = useState<Method>("email");
   return (
-    <div className="auth">
+    <div className="auth signin">
+      <GlowDots />
       <section className="auth-brand" aria-hidden>
         <div className="brand-row">
-          <span className="logo">PL</span>
-          PayLedger
+          <span className="logo">HR</span>
+          HRMS
         </div>
         <div>
-          <h2>Payroll, attendance and people, in one place.</h2>
+          <h2>Payroll, attendance and people, <em>in one place.</em></h2>
           <p className="lead">The workspace your HR and operations teams use every day.</p>
           <ul className="auth-points">
             {POINTS.map((p) => (
@@ -42,7 +44,7 @@ export default function Login() {
             ))}
           </ul>
         </div>
-        <footer>© {new Date().getFullYear()} PayLedger</footer>
+        <footer>© {new Date().getFullYear()} HRMS</footer>
       </section>
 
       <section className="auth-form">

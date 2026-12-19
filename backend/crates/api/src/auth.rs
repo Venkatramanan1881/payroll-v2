@@ -586,6 +586,23 @@ pub(crate) fn password_ok(p: &str) -> bool {
     (MIN_PASSWORD..=128).contains(&n) && p.chars().any(|c| !p.starts_with(c))
 }
 
+/// Who an invitation is for, so the sign-up page can greet them: organisation, email and name only.
+pub async fn invite_preview(State(state): State<AppState>, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    let gone = || AppError::new(410, "invite_invalid_or_expired", "Invitation not valid", "Ask for a new invitation");
+    let claims = q.get("token").and_then(|t| read_step(&state, t, "invite")).ok_or_else(gone)?;
+    let mut tx = db::begin_tenant(&state.pool, claims.org, None).await?;
+    let row: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT u.email, u.display_name, o.name, o.short_code FROM app.users u JOIN app.organisations o ON o.id = u.org_id
+         WHERE u.id = $1 AND u.kind = 'admin' AND u.state = 'invited'",
+    )
+    .bind(claims.sub)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (email, name, org, code) = row.ok_or_else(gone)?;
+    Ok(Json(json!({ "email": email, "display_name": name, "organisation": { "name": org, "short_code": code } })).into_response())
+}
+
 pub async fn accept_invite(State(state): State<AppState>, Body(raw): Body) -> ApiResult<Response> {
     let req: AcceptInvite = parse(raw)?;
     let gone = || AppError::new(410, "invite_invalid_or_expired", "Invitation not valid", "Ask for a new invitation");

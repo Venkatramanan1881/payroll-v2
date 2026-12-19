@@ -1091,3 +1091,16 @@ input[type="checkbox"]:active:not(:disabled) { transform: scale(.92); }
 .xl-person > span { flex-direction: row; align-items: baseline; gap: 8px; }
 .xl-person > span > .small { flex: none; font-variant-numeric: tabular-nums; }
 .xl-cell { height: 40px; }
+
+/* Vendor console: one tile per organisation, and plain meters (plan mix, capacity). */
+.dash2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.org-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.org-tile { padding: 18px 20px; display: flex; flex-direction: column; gap: 16px; }
+.org-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.org-stat { display: flex; flex-direction: column; gap: 2px; }
+.org-stat b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.warn-text { color: var(--bad); }
+.meter { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.meter.warn > span { background: var(--warn); }
+.meter.bad > span { background: var(--bad); }

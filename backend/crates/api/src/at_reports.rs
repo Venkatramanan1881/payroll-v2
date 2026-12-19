@@ -123,11 +123,18 @@ pub(crate) async fn build(ctx: &mut Ctx, code: &str, pairs: &[(String, String)])
             rows: scoped(
                 ctx,
                 &p,
-                // employee_id is not a column: the web report uses it to open the day's attendance log.
+                // Not columns, for the web report: employee_id opens the day's attendance log; the rest build the
+                // daily attendance list (as on the daily review), on each day's saved review or else its suggested outcome.
                 &format!("jsonb_build_object('work_date', d.work_date, 'employee_id', e.id, {EMP}, 'branch', {BRANCH}, 'shift', d.detail->'shift'->>'code',
                     'shift_start', d.detail->'shift'->>'start', 'shift_end', d.detail->'shift'->>'end', 'status', d.status,
                     'first_in', {fi}, 'last_out', {lo}, 'net_minutes', d.net_minutes, 'late_minutes', d.late_minutes,
-                    'early_minutes', d.early_minutes, 'flags', array_to_string(d.flags, ', '))", fi = local("d.first_in"), lo = local("d.last_out")),
+                    'early_minutes', d.early_minutes, 'flags', array_to_string(d.flags, ', '),
+                    'branch_id', d.branch_id, 'branch_name', (SELECT b.name FROM app.branches b WHERE b.id = d.branch_id),
+                    'department', (SELECT dp.name FROM app.departments dp WHERE dp.id = jv.department_id),
+                    'kind', {kind}, 'late_mark', d.late_mark, 'early_mark', d.early_mark, 'flag_list', to_jsonb(d.flags),
+                    'outcome', coalesce((SELECT x.outcome FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date
+                        AND x.superseded_at IS NULL), {suggested}))",
+                    fi = local("d.first_in"), lo = local("d.last_out"), kind = crate::review::KIND, suggested = crate::review::SUGGESTED),
                 days_join(&p),
                 "ORDER BY d.work_date, e.employee_code",
             )

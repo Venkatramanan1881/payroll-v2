@@ -1,7 +1,8 @@
 "use client";
-import { Suspense, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Button, Card, ErrorBox, PageHead, Table, Tabs, TabTools } from "@/components/ui";
+import { Button, Card, ErrorBox, fmtDate, PageHead, Select, Table, Tabs, TabTools } from "@/components/ui";
+import { AttendanceList, ListItem } from "../exceptions/DailyList";
 import { label, show } from "./_format";
 import { DateRange } from "@/components/DateRange";
 import { api, ApiError } from "@/lib/api";
@@ -22,6 +23,20 @@ const MIN_PX: Record<string, number> = { work_date: 108, employee_code: 130, ful
 const headWidth = (c: string) => Math.max(88, Math.ceil(label(c).length * 7.5) + 60);
 const MARK: Record<string, string> = { P: "good", HD: "warn", A: "bad", "A?": "bad", WO: "", H: "" };
 const COUNTS: [string, string[]][] = [["Present", ["P"]], ["Half", ["HD"]], ["Absent", ["A", "A?"]], ["Off", ["WO", "H"]]];
+
+type Row = Record<string, unknown>;
+/** A Daily attendance row as an item of the daily attendance list (the fields the daily review gives it). */
+const toItem = (r: Row): ListItem => ({
+  employee: { id: String(r.employee_id), employee_code: String(r.employee_code ?? ""), full_name: String(r.full_name ?? "") },
+  employee_id: String(r.employee_id), work_date: String(r.work_date), kind: (r.kind as ListItem["kind"]) ?? "other",
+  branch: { id: String(r.branch_id ?? ""), name: String(r.branch_name ?? r.branch ?? ""), short_code: String(r.branch ?? "") },
+  department: (r.department as string) ?? null,
+  shift: r.shift ? { code: String(r.shift), start: (r.shift_start as string) ?? undefined, end: (r.shift_end as string) ?? undefined } : null,
+  first_in: (r.first_in as string) ?? null, last_out: (r.last_out as string) ?? null,
+  late_minutes: Number(r.late_minutes ?? 0), early_minutes: Number(r.early_minutes ?? 0),
+  late_mark: !!r.late_mark, early_mark: !!r.early_mark, flags: (r.flag_list as string[]) ?? [],
+});
+const outcomes = new WeakMap<ListItem, string>();
 
 /** Where each report opens: daily attendance on today, the register on this month so far. */
 const period = (c: Code): [string, string] => (c === "r2" ? [today().slice(0, 8) + "01", today()] : [today(), today()]);
@@ -45,6 +60,19 @@ function Reports() {
   const [log, setLog] = useState<Record<string, unknown> | null>(null);
   const [exportError, setExportError] = useState<ApiError | null>(null);
   const about = REPORTS.find((r) => r.value === code)!;
+  // Daily attendance as a table, or as the daily list (as on the daily review) for one day of the period.
+  const [view, setView] = useState<"table" | "list">("table");
+  const days = useMemo(() => [...new Set((rep.data?.rows ?? []).map((r) => String(r.work_date)))].sort().reverse(), [rep.data]);
+  const [day, setDay] = useState("");
+  const listDay = days.includes(day) ? day : days[0] ?? to;
+  const items = useMemo(() => {
+    if (code !== "r1" || !rep.data) return undefined;
+    return rep.data.rows.filter((r) => String(r.work_date) === listDay).map((r) => {
+      const i = toItem(r);
+      outcomes.set(i, String(r.outcome ?? ""));
+      return i;
+    });
+  }, [code, rep.data, listDay]);
 
   // P3: small exports come back ready; larger ones are built in the background, so wait for them.
   const exportFile = async (format: "xlsx" | "csv") => {
@@ -98,11 +126,25 @@ function Reports() {
       <div className="stack">
         <Tabs value={code} onChange={pickReport} tabs={REPORTS} />
         <p className="muted small" style={{ margin: 0 }}>{about.about}</p>
+        {code === "r1" && (
+          <Tabs value={view} onChange={setView} tabs={[{ value: "table", label: "Table" }, { value: "list", label: "Attendance list" }]} />
+        )}
         <TabTools>
           <DateRange from={draft[0]} to={draft[1]} max={today()} onChange={(a, b) => setDraft([a, b])} />
           <Button kind="main" icon="check" disabled={rep.loading} onClick={() => (draft[0] === from && draft[1] === to ? rep.reload() : setPeriod(draft))}>Submit</Button>
         </TabTools>
         <ErrorBox error={rep.error || exportError} />
+        {code === "r1" && view === "list" ? (
+          <AttendanceList
+            date={listDay}
+            items={rep.error ? [] : items}
+            outcome={(i) => outcomes.get(i) ?? ""}
+            about="Absentees, late check-ins, early check-outs and missed punches, by branch and department, as decided on the daily review. Days not reviewed yet use the suggested outcome."
+            picker={days.length > 1 ? (
+              <Select value={listDay} onChange={setDay} options={days.map((d) => ({ value: d, label: fmtDate(d) }))} style={{ width: 150 }} aria-label="Day" />
+            ) : undefined}
+          />
+        ) : (
         <Card pad={false}>
           <Table
             key={code}
@@ -117,6 +159,7 @@ function Reports() {
             minWidth={code === "r2" ? 130 + 190 + 4 * 84 + dateCols.length * 38 : columns.reduce((n, c) => n + (MIN_PX[c] ?? headWidth(c)), 0)}
           />
         </Card>
+        )}
       </div>
       {log && (
         <AttendanceLog

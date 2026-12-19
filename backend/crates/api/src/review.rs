@@ -23,6 +23,16 @@ const PERM: &str = "attendance.regularisation.approve";
 pub(crate) const OUTCOMES: [&str; 7] = ["present", "informed_leave", "uninformed_leave", "permission", "mark", "half_day", "accepted"];
 const MAX_ITEMS: usize = 2000;
 
+/// The kind of exception the day `d` is: absent (no punch), late_early, or other (a flag).
+pub(crate) const KIND: &str = "CASE WHEN d.first_in IS NULL AND d.last_out IS NULL THEN 'absent'
+    WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'late_early' ELSE 'other' END";
+/// The outcome preselected for the day `d`. Late / early is a permission or a half day; days calculated before
+/// that suggested the mark.
+pub(crate) const SUGGESTED: &str = "replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') THEN 'uninformed_leave'
+    WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
+    WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
+    WHEN d.status = 'half_day' THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day')";
+
 const REVIEWED: &str =
     "EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)";
 
@@ -78,8 +88,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
             _ => return Err(AppError::unprocessable("unknown_field", "Unknown query parameter", format!("`{k}` is not supported")).into()),
         }
     }
-    let kind = "CASE WHEN d.first_in IS NULL AND d.last_out IS NULL THEN 'absent'
-                     WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'late_early' ELSE 'other' END";
+    let kind = KIND;
     let mut qb = QueryBuilder::new(format!(
         "SELECT jsonb_build_object(
             'employee', jsonb_build_object('id', e.id, 'employee_code', e.employee_code, 'full_name', e.full_name),
@@ -89,11 +98,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
             'shift', d.detail->'shift', 'first_in', d.first_in, 'last_out', d.last_out, 'net_minutes', d.net_minutes,
             'late_minutes', d.late_minutes, 'early_minutes', d.early_minutes, 'late_mark', d.late_mark, 'early_mark', d.early_mark,
             'flags', to_jsonb(d.flags), 'deduction_days', d.deduction_days, 'permissions_left', d.detail->'permissions_left',
-            -- Late / early is a permission or a half day; days calculated before that suggested the mark.
-            'suggested', replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') THEN 'uninformed_leave'
-                WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
-                WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
-                WHEN d.status = 'half_day' THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day'),
+            'suggested', {SUGGESTED},
             'review', {REVIEW})"
     ));
     push_days(&mut qb, &scope, ctx.employee_id, date, branch);

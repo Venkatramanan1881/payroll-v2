@@ -77,7 +77,13 @@ const letter = (i: number): string => (i < 26 ? String.fromCharCode(97 + i) : le
 /** "2026-12-17" -> "17.12.2026" */
 const dotted = (d: string) => d.split("-").reverse().join(".");
 const title = (d: string) => `${dotted(d)} ATTENDANCE`;
-const time = (t: string | null) => (t ? new Date(t).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }) : "");
+/** A punch as "09:05 am": from a timestamp (daily review) or an "HH:MM" local time (reports). */
+const time = (t: string | null) => {
+  if (!t) return "";
+  const hm = /^(\d{2}):(\d{2})$/.exec(t);
+  if (hm) { const h = Number(hm[1]); return `${String(h % 12 || 12).padStart(2, "0")}:${hm[2]} ${h < 12 ? "am" : "pm"}`; }
+  return new Date(t).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+};
 const dur = (m: number) => (m <= 0 ? "" : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m` : ""}`.trim() : `${m}m`);
 
 function toText(date: string, tree: Tree, showBranch: boolean) {
@@ -159,6 +165,17 @@ export function DailyList({ date, branchId, outcome, version }: {
   const all = useApi<{ items: ListItem[] }>("/attendance/review", { date, branch_id: branchId, show: "all" });
   const { reload } = all;
   useEffect(() => { reload(); }, [version, reload]);
+  return (
+    <AttendanceList date={date} items={all.data?.items} outcome={outcome}
+      about="Follows the choices above, saved or not: absentees marked Present and late or early check-ins given a Permission are left out." />
+  );
+}
+
+/** The day's list itself: status and branch ticks, a preview, and Copy as text, PDF and Excel. `items` undefined = loading. */
+export function AttendanceList({ date, items, outcome, about, picker }: {
+  date: string; items: ListItem[] | undefined; outcome: (i: ListItem) => string; about: string; picker?: React.ReactNode;
+}) {
+  const all = { data: items ? { items } : null };
   const [include, setInclude] = useState<ReadonlySet<Cat>>(new Set(ORDER));
   // Branches left out (new ones are in by default).
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
@@ -213,6 +230,7 @@ export function DailyList({ date, branchId, outcome, version }: {
       title={<>Daily attendance list <span className="muted">· {dotted(date)}</span></>}
       actions={
         <div className="row">
+          {picker}
           {note && <span className="muted small">{note}</span>}
           <Button kind="main" icon="content_copy" onClick={copy} disabled={!all.data}>Copy as text</Button>
           <Button icon="picture_as_pdf" onClick={() => toPdf(date, tree, showBranch)} disabled={!all.data}>PDF</Button>
@@ -221,7 +239,7 @@ export function DailyList({ date, branchId, outcome, version }: {
       }
     >
       <div className="stack">
-        <p className="muted small">Follows the choices above, saved or not: absentees marked Present and late or early check-ins given a Permission are left out.</p>
+        <p className="muted small">{about}</p>
         <div className="seg" role="group" aria-label="Statuses in the list">
           <label className={`seg-opt${allCats ? " on" : ""}`}>
             <input type="checkbox" checked={allCats} onChange={() => setInclude(allCats ? new Set() : new Set(ORDER))} /> All

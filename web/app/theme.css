@@ -295,9 +295,9 @@
   --spin: #8b7cf6;
   --shadow: none;
   /* The dot grid, and the dots lit up around the cursor. */
-  --dot: rgba(255, 255, 255, 0.13);
+  --dot: rgba(255, 255, 255, 0.16);
   --dot-lit: rgba(167, 150, 255, 0.95);
-  --dot-halo: rgba(139, 124, 246, 0.10);
+  --dot-halo: rgba(139, 124, 246, 0.14);
   color-scheme: dark;
 }
 [data-theme="light"] .signin {
@@ -324,7 +324,7 @@
   --logo-fg: #ffffff;
   --tab-on-bg: #7c5cf6;
   --spin: #7c5cf6;
-  --dot: rgba(0, 0, 0, 0.13);
+  --dot: rgba(0, 0, 0, 0.15);
   --dot-lit: rgba(124, 92, 246, 0.95);
   --dot-halo: rgba(124, 92, 246, 0.08);
   color-scheme: light;

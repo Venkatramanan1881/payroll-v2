@@ -307,17 +307,8 @@ pre.json { background: var(--input); padding: 12px; border-radius: 8px; overflow
 
 /* Sign-in: brand text + form on one dotted background (colours: .signin in theme.css) */
 .signin { position: relative; isolation: isolate; min-height: 100dvh; background: var(--page); color: var(--text); }
-/* The dots, and a brighter violet copy shown only in a circle around the cursor (GlowDots sets --mx / --my). */
-.glow-dots { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; --mx: -1000px; --my: -1000px; }
-.glow-dots::before, .glow-dots::after { content: ""; position: absolute; inset: 0; background-size: 22px 22px; background-position: 11px 11px; }
-.glow-dots::before { background-image: radial-gradient(var(--dot) 1px, transparent 1.4px); }
-.glow-dots::after {
-  background-image: radial-gradient(var(--dot-lit) 1.6px, transparent 2.1px), radial-gradient(circle 240px at var(--mx) var(--my), var(--dot-halo), transparent 70%);
-  background-size: 22px 22px, 100% 100%; background-position: 11px 11px, 0 0;
-  -webkit-mask-image: radial-gradient(circle 200px at var(--mx) var(--my), #000 0%, rgba(0,0,0,.6) 50%, transparent 100%);
-  mask-image: radial-gradient(circle 200px at var(--mx) var(--my), #000 0%, rgba(0,0,0,.6) 50%, transparent 100%);
-  opacity: var(--glow-on, 0); transition: opacity .3s;
-}
+/* The dot grid (components/GlowDots.tsx draws it on a canvas; dots rise and glow around the cursor). */
+.glow-dots { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; display: block; pointer-events: none; }
 .auth { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
 .auth-brand { display: flex; flex-direction: column; justify-content: space-between; gap: 40px; padding: 48px 56px; }
 .brand-row { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; }

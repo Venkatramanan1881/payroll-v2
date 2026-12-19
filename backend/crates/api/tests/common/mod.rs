@@ -44,12 +44,46 @@ pub async fn session(pool: &PgPool, org: Uuid, user: Uuid) -> Uuid {
     .unwrap()
 }
 
+/// Organisation names the tests create. Any other name means the database holds real data.
+const TEST_ORG_NAMES: &[&str] = &["Test Org", "Vendor Test Org"];
+
+/// Connects to the throwaway test database and refuses anything that could be live data.
+///
+/// The tests create organisations, vendor accounts and users on every run, so they must never reach
+/// the database the app uses. They read only `TEST_DATABASE_URL` (never `DATABASE_URL`), refuse it if it
+/// equals `DATABASE_URL`, and refuse any database holding an organisation they did not create.
+pub async fn test_pool() -> PgPool {
+    dotenvy::dotenv().ok();
+    let url = std::env::var("TEST_DATABASE_URL").unwrap_or_default();
+    assert!(
+        !url.trim().is_empty(),
+        "TEST_DATABASE_URL is not set. The integration tests write organisations and accounts, so they \
+         only run against a separate, throwaway test database. See backend/TESTING.md."
+    );
+    if let Ok(app_url) = std::env::var("DATABASE_URL") {
+        assert!(url.trim() != app_url.trim(), "TEST_DATABASE_URL is the same as DATABASE_URL (the app's database). Refusing to run.");
+    }
+    let pool = PgPool::connect(&url).await.expect("cannot connect to TEST_DATABASE_URL");
+    let foreign: Vec<String> = sqlx::query_scalar(
+        "SELECT short_code || ' (' || name || ')' FROM app.organisations WHERE name <> ALL($1) ORDER BY 1 LIMIT 5",
+    )
+    .bind(TEST_ORG_NAMES)
+    .fetch_all(&pool)
+    .await
+    .expect("TEST_DATABASE_URL has no app schema yet. Run the migrator against it first (see backend/TESTING.md)");
+    assert!(
+        foreign.is_empty(),
+        "TEST_DATABASE_URL holds real organisations ({}). It looks like a live database. Refusing to run.",
+        foreign.join(", ")
+    );
+    pool
+}
+
 /// Seeds as the owner role (outside RLS): org, two branches, lists, an Org Admin and an HR Manager
 /// limited to the Bengaluru branch.
 pub async fn world() -> World {
-    dotenvy::dotenv().ok();
     tracing_subscriber::fmt().with_test_writer().try_init().ok();
-    let pool = PgPool::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL")).await.unwrap();
+    let pool = test_pool().await;
     let tag = Uuid::new_v4().simple().to_string()[..5].to_uppercase();
     let org_code = format!("T{tag}");
     let q = |sql: &'static str| sqlx::query_scalar::<_, Uuid>(sql);

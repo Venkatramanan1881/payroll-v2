@@ -109,7 +109,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="shell">
       <nav className="rail" aria-label="Sections">
-        <Link href={isEmp ? "/portal" : "/"} className="logo" aria-label="PayLedger home">PL</Link>
+        <Link href={isEmp ? "/portal" : "/"} className="logo" aria-label="HRMS home">HR</Link>
         <div className="rail-sep" />
         <div className="rail-group">
           {visible.filter((s) => s.key !== "settings").map((s) => {
@@ -145,7 +145,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <div className="drawer-bg" onClick={() => setDrawer(false)} aria-hidden />
           <aside className="drawer-nav" aria-label="Menu">
             <div className="flyout-head">
-              <b><span className="logo" style={{ width: 30, height: 30, fontSize: 12 }}>PL</span>PayLedger</b>
+              <b><span className="logo" style={{ width: 30, height: 30, fontSize: 12 }}>HR</span>HRMS</b>
               <button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Close menu"><Icon name="close" /></button>
             </div>
             <nav>

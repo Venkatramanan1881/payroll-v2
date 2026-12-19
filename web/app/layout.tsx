@@ -3,7 +3,7 @@ import "./theme.css";
 import "./globals.css";
 import { ICON_NAMES } from "@/lib/icon-names";
 
-export const metadata: Metadata = { title: "PayLedger", description: "Payroll, attendance and workforce administration" };
+export const metadata: Metadata = { title: "HRMS", description: "Payroll, attendance and workforce administration" };
 
 // The default colour palette: "mono" (black & white) or any palette in theme.css. An admin sets the organisation's in Settings → Appearance.
 const PALETTE = "mono";

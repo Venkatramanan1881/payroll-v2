@@ -159,7 +159,7 @@ export default function Vendor() {
   return (
     <div className="portal">
       <header className="topbar">
-        <span className="logo">PL</span>
+        <span className="logo">HR</span>
         <div className="crumb">
           <span>Vendor console</span>
           <span aria-hidden>/</span>
@@ -407,7 +407,7 @@ export default function Vendor() {
                 />
               </Field>
               <p className="muted small" style={{ gridColumn: "1 / -1", margin: "4px 0 0" }}>
-                <b>Who to invite:</b> the person at the client who will run PayLedger day to day, usually the owner or the HR head.
+                <b>Who to invite:</b> the person at the client who will run HRMS day to day, usually the owner or the HR head.
                 They become the Org Admin and add everyone else (HR managers, branch managers) themselves. Use their own work email, not yours.
               </p>
               <Field

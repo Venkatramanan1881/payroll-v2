@@ -777,7 +777,7 @@ function ColFilter({ values, picked, at, onApply, onClose }: { values: string[];
 }
 
 /**
- * Data table (PayLedger style): search, sortable columns, column picker, CSV export and paging over the rows
+ * Data table (HRMS style): search, sortable columns, column picker, CSV export and paging over the rows
  * already loaded; cards on phones. Columns whose cell is plain text or a number sort, search and export by it.
  * shortcut: search/sort/paging cover only the loaded rows; server-side filters stay above the table.
  */

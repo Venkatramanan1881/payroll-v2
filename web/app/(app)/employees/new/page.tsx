@@ -1,7 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Button, ErrorBox, Field, PageHead, PhoneInput, Select } from "@/components/ui";
+import { Button, ErrorBox, Field, Modal, PageHead, PhoneInput, Select } from "@/components/ui";
+import { printPinSlips } from "@/lib/pin-slips";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { JoinerCredit, joinsMidPeriod } from "@/components/JoinerCredit";
@@ -10,7 +11,8 @@ import { DateInput } from "@/components/DateTime";
 
 const blank = (o: Record<string, any>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== "" && v != null));
 
-// E5. Portal access is granted from the employee page after saving (the server refuses it here).
+// E5. The server takes portal access only after the employee exists, so "Give portal access" grants it straight
+// after the create succeeds and shows the temporary PIN before the new record opens.
 export default function NewEmployee() {
   const router = useRouter();
   const act = useAction();
@@ -28,6 +30,17 @@ export default function NewEmployee() {
   const [e, setE] = useState({ employee_code: "", joining_date: today(), probation_end_date: "", initial_status: "active" });
   const [job, setJob] = useState<Job>({});
   const [opening, setOpening] = useState(false);
+  const canPortal = can("employee.pin.issue");
+  const [portal, setPortal] = useState(true);
+  type Made = { id: string; employee_code: string; full_name: string; master_branch?: any };
+  const [pin, setPin] = useState<{ e: Made; pin?: string; expires_at?: string; why?: string } | null>(null);
+  // After the PIN (if any): the joiner pop-up for mid-period joiners, else the new record.
+  const next = (r: Made) => {
+    // A mid-month or mid-year joiner: ask HR how much leave the first stretch gets before opening the record.
+    if (credited.length && joinsMidPeriod(e.joining_date, settings.data?.groups.OR?.leave_year_start_month ?? 1)) return setJoiner({ id: r.id });
+    setOpening(true);
+    router.push(`/employees/${r.id}`);
+  };
   const pf = (k: string) => ({ value: p[k] ?? "", onChange: (ev: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setP({ ...p, [k]: ev.target.value }) });
 
   const save = () =>
@@ -41,19 +54,54 @@ export default function NewEmployee() {
           },
         }),
       )
-      .then((r) => {
+      .then(async (r: Made | undefined) => {
         if (!r) return;
-        // A mid-month or mid-year joiner: ask HR how much leave the first stretch gets before opening the record.
-        if (credited.length && joinsMidPeriod(e.joining_date, settings.data?.groups.OR?.leave_year_start_month ?? 1)) return setJoiner({ id: r.id });
+        if (!(canPortal && portal)) return next(r);
+        // The employee is saved either way; a refused grant is shown, and can be retried on the Portal & sign-in tab.
         setOpening(true);
-        router.push(`/employees/${r.id}`);
+        try {
+          const g = await api<{ temporary_pin: string; expires_at: string }>(`/employees/${r.id}/portal-access`, { body: { send_email: false } });
+          setPin({ e: r, pin: g.temporary_pin, expires_at: g.expires_at });
+        } catch (x: any) {
+          setPin({ e: r, why: x?.detail ?? x?.title ?? x?.message ?? "Failed" });
+        }
+        setOpening(false);
       });
 
   const err = act.error;
   // Stays on until the new employee page opens, so the button never looks idle in between.
   const working = act.busy || opening;
+  const go = (r: Made) => (setPin(null), next(r));
+  const until = pin?.expires_at ? new Date(pin.expires_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
   return (
     <>
+      <Modal
+        center
+        open={!!pin}
+        title={pin?.pin ? "Employee created · temporary PIN" : "Employee created"}
+        onClose={() => pin && go(pin.e)}
+        footer={pin && (
+          <>
+            {pin.pin && <Button icon="print" onClick={() => printPinSlips([{ ...pin.e, pin: pin.pin! }], until)}>Print slip</Button>}
+            <Button kind="main" onClick={() => go(pin.e)}>Continue</Button>
+          </>
+        )}
+      >
+        {pin?.pin && (
+          <div className="stack">
+            <p style={{ margin: 0 }}>
+              {pin.e.full_name} (code {pin.e.employee_code}) can now sign in to the employee portal and app with <b>Employee code</b> and this PIN, then choose their own.
+              It is shown only now and is not stored: note it or print the slip. Valid until {until}.
+            </p>
+            <div style={{ fontSize: 32, letterSpacing: 6, fontFamily: "monospace" }}>{pin.pin}</div>
+          </div>
+        )}
+        {pin?.why && (
+          <p style={{ margin: 0 }}>
+            The employee is saved, but portal access was not given: {pin.why}. You can give it from the employee&apos;s Portal &amp; sign-in tab.
+          </p>
+        )}
+      </Modal>
       {joiner && (
         <JoinerCredit
           employeeId={joiner.id}
@@ -120,6 +168,14 @@ export default function NewEmployee() {
         <Section title="Job & organisation" desc="Where the employee works, who they report to and how they are paid.">
           <JobFields value={job} onChange={(k, v) => setJob((j) => ({ ...j, [k]: v }))} error={err} prefix="job." required={[...JOB_REQUIRED, ...extra]} />
         </Section>
+        {canPortal && (
+          <Section title="Employee portal" desc="Lets the employee sign in to the employee portal and app with their employee code and a PIN.">
+            <label className="check" style={{ gridColumn: "1 / -1" }}>
+              <input type="checkbox" checked={portal} onChange={(x) => setPortal(x.target.checked)} />
+              Give portal access: a temporary PIN (valid 7 days) is shown after saving
+            </label>
+          </Section>
+        )}
         <div className="form-foot">
           <span className="muted small">
             Fields marked <b className="req">*</b> are required.

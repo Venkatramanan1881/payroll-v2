@@ -185,7 +185,7 @@ pub fn issue_invite_token(state: &AppState, user: Uuid, org: Uuid) -> String {
 }
 
 pub(crate) fn totp(secret: Vec<u8>, account: &str) -> Option<TOTP> {
-    TOTP::new(Algorithm::SHA1, 6, 1, 30, secret, Some("Payroll".into()), account.replace(':', "")).ok()
+    TOTP::new(Algorithm::SHA1, 6, 1, 30, secret, Some("HRMS".into()), account.replace(':', "")).ok()
 }
 
 /// TOTP secrets are stored AES-256-GCM encrypted: nonce (12 bytes) then ciphertext.

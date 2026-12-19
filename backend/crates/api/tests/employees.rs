@@ -512,7 +512,7 @@ async fn sign_in_end_to_end() {
     let (s, _, _) = call(&w, Method::GET, "/v1/me/access", Some(&mfa), &[], None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "an MFA token is not an access token");
     let code_now = totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30,
-        totp_rs::Secret::Encoded(secret).to_bytes().unwrap(), Some("Payroll".into()), email.clone())
+        totp_rs::Secret::Encoded(secret).to_bytes().unwrap(), Some("HRMS".into()), email.clone())
         .unwrap().generate_current().unwrap();
     let wrong = if code_now == "000000" { "111111" } else { "000000" };
     let (s, _, _) = post("/v1/auth/admin/mfa", json!({ "mfa_token": mfa, "totp_code": wrong })).await;
@@ -1139,7 +1139,7 @@ async fn vendor_console_end_to_end() {
     let mfa = b["mfa_token"].as_str().unwrap().to_string();
     let (s, _, _) = call(&w, Method::POST, "/v1/vendor/auth/mfa", None, &[], Some(json!({ "mfa_token": mfa, "totp_code": "000000" }))).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let code = totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30, totp_rs::Secret::Encoded(secret).to_bytes().unwrap(), Some("Payroll".into()), email.clone())
+    let code = totp_rs::TOTP::new(totp_rs::Algorithm::SHA1, 6, 1, 30, totp_rs::Secret::Encoded(secret).to_bytes().unwrap(), Some("HRMS".into()), email.clone())
         .unwrap()
         .generate_current()
         .unwrap();

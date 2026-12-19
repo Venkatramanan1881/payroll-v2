@@ -9,7 +9,7 @@ const GROW = 2.3; // how much bigger the nearest dots get (times)
 
 /**
  * The sign-in pages' dot grid, on a canvas. Around the cursor the dots rise and grow into a soft violet bump,
- * then settle back when it moves on. Colours come from the .signin tokens (--dot, --dot-lit, --dot-halo, --page),
+ * then settle back when it moves on. Colours come from the .signin tokens (--dot, --dot-lit, --dot-halo, --dot-shadow, --page),
  * so it follows light and dark. Put it first inside a `.signin` box.
  */
 export function GlowDots() {
@@ -20,7 +20,7 @@ export function GlowDots() {
     if (!cv || !ctx) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let dpr = 1;
-    let colors = { dot: "", lit: "", halo: "", page: "" };
+    let colors = { dot: "", lit: "", halo: "", shadow: "", page: "" };
     let base: CanvasPattern | null = null;
     // Where the cursor is (target) and where the bump is drawn (eased towards it), and how strong it is.
     const aim = { x: -1e4, y: -1e4, on: 0 };
@@ -29,7 +29,7 @@ export function GlowDots() {
 
     const readColors = () => {
       const s = getComputedStyle(cv);
-      colors = { dot: s.getPropertyValue("--dot").trim(), lit: s.getPropertyValue("--dot-lit").trim(), halo: s.getPropertyValue("--dot-halo").trim(), page: s.getPropertyValue("--page").trim() };
+      colors = { dot: s.getPropertyValue("--dot").trim(), lit: s.getPropertyValue("--dot-lit").trim(), halo: s.getPropertyValue("--dot-halo").trim(), shadow: s.getPropertyValue("--dot-shadow").trim(), page: s.getPropertyValue("--page").trim() };
       // One tile of the plain grid, repeated: far cheaper than drawing every dot each frame.
       const tile = document.createElement("canvas");
       tile.width = tile.height = Math.round(GAP * dpr);
@@ -83,7 +83,7 @@ export function GlowDots() {
       // Farthest first, so the highest dots sit on top.
       raised.sort((a, b) => a[3] - b[3]);
       // A raised dot casts a soft violet shadow below it, so it reads as floating above the page.
-      ctx.shadowColor = colors.lit;
+      ctx.shadowColor = colors.shadow;
       for (const [x, y, r, e, lift] of raised) {
         ctx.globalAlpha = 0.35 + 0.65 * e;
         ctx.fillStyle = e > 0.08 ? colors.lit : colors.dot;

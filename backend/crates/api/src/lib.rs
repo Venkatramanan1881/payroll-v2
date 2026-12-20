@@ -7,6 +7,7 @@ pub mod auth;
 pub mod backups;
 pub mod breaks;
 pub mod ctx;
+#[macro_use] // punch_flags_sql!, for review.rs
 pub mod days;
 pub mod device_report;
 pub mod punch_formats;

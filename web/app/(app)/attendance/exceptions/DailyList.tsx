@@ -12,7 +12,7 @@ import { downloadXlsx } from "@/lib/xlsx";
 /** The fields of a Daily review row this list reads. */
 export type ListItem = {
   employee: { id: string; employee_code: string; full_name: string };
-  employee_id: string; work_date: string; kind: "absent" | "late_early" | "other";
+  employee_id: string; work_date: string; kind: "absent" | "late_early" | "punch";
   branch: { id: string; name: string; short_code: string }; department: string | null;
   shift: { code?: string; start?: string; end?: string } | null;
   first_in: string | null; last_out: string | null;
@@ -36,13 +36,11 @@ export function catOf(i: ListItem, outcome: string): Cat | null {
   if (outcome === "uninformed_leave") return "uninformed";
   // A permission covers the late check-in or early check-out: not listed.
   if (outcome === "permission") return null;
-  if (i.kind === "absent") return null; // marked present
-  if (i.kind === "late_early") {
-    const late = i.late_minutes > 0 || i.late_mark;
-    const early = i.early_minutes > 0 || i.early_mark;
-    return late && early ? "both" : late ? "late" : early ? "early" : null;
-  }
-  return i.flags.includes("missed_punch") ? "missed" : null;
+  if (i.kind === "absent" || outcome === "present") return null; // marked present
+  if (i.flags.includes("missed_punch")) return "missed";
+  const late = i.late_minutes > 0 || i.late_mark;
+  const early = i.early_minutes > 0 || i.early_mark;
+  return late && early ? "both" : late ? "late" : early ? "early" : null;
 }
 
 type Entry = { item: ListItem; cat: Cat };

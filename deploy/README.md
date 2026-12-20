@@ -49,7 +49,10 @@ Staging can be thrown away and rebuilt at any time:
    (without it every request fails with "permission denied to set role").
 4. Redeploy the staging API (`deploy/deploy.sh staging api`) so it reconnects.
 5. Create a vendor account (`cargo run -p api --bin vendor_user` with staging's `DATABASE_URL`, `JWT_SECRET` and
-   `TOTP_ENCRYPTION_KEY`), then a demo organisation from the staging vendor console.
+   `TOTP_ENCRYPTION_KEY`), then a demo organisation from the staging vendor console. `python -P deploy/seed_staging.py`
+   does all of step 5 (organisation DEMO).
+6. Optional: `python -P deploy/seed_punch_cases.py` adds organisation PUNCH, one employee per punch case (missed
+   punch, more punches than breaks, long break, …) punched yesterday, to check the daily review's Punch review tab.
 
 A free Supabase project pauses after about a week unused: restore it from the Supabase dashboard.
 

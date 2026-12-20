@@ -30,6 +30,9 @@ const CORRECT: &str = "attendance.day.correct";
 const LOOKBACK_DAYS: i64 = 62;
 /// Days the nightly sweep looks at (UA-01 pending → absent, days without punches).
 const SWEEP_DAYS: i64 = 8;
+/// Bumped when the calculation changes, so the next recalculation rewrites days whose inputs didn't change
+/// (3: more punches than the shift's breaks, long breaks always flagged, a lone check-out is a missed punch).
+const ENGINE: u32 = 3;
 
 /// The expected schedule on a date (ScheduleResolver, DOMAIN_MODEL §5).
 pub(crate) struct Sched {
@@ -423,7 +426,7 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         "weekly_off": sched.weekly_off, "holiday": sched.holiday, "presence": presence_around, "waivers": waivers.iter().map(|w| w.0).collect::<Vec<_>>(),
         "grace": [input.late_grace_left, input.early_grace_left], "cutoff": input.past_cutoff, "overlap": overlap, "not_detected": not_detected, "no_roster": no_roster,
         "pending": today < d + Duration::days(s.absent_apply_days as i64 + 1), "override": override_row.as_ref().map(|o| o.0),
-        "review": review.as_ref().map(|x| x.0), "permissions_left": input.overlays.permissions_left, "period": [lm, em, lmin, emin], "shop_closed": input.overlays.shop_closed_at,
+        "engine": ENGINE, "review": review.as_ref().map(|x| x.0), "permissions_left": input.overlays.permissions_left, "period": [lm, em, lmin, emin], "shop_closed": input.overlays.shop_closed_at,
         "leave": leave_rows.iter().map(|l| json!([l.0, l.1, l.3])).collect::<Vec<_>>(),
     });
     let fp: String = Sha256::digest(fp_doc.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
@@ -489,7 +492,7 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     // leave; late / early a permission while the allowance lasts and it fits in one (PM-01 / PM-02), else half a day.
     let st = status.as_str().unwrap_or("");
     let to_permission = s.late_to_permission != ToPermission::Off || s.early_to_permission != ToPermission::Off;
-    let suggested = if matches!(st, "absent" | "absent_pending") && out.first_in.is_none() {
+    let suggested = if matches!(st, "absent" | "absent_pending") && out.first_in.is_none() && !out.flags.contains(&day::MISSED_PUNCH) {
         "uninformed_leave"
     } else if out.late_minutes > 0 || out.early_minutes > 0 || out.late_mark || out.early_mark {
         if to_permission && input.overlays.permissions_left > 0 && out.late_minutes + out.early_minutes <= s.permission_minutes as i64 {
@@ -497,7 +500,8 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
         } else {
             "half_day"
         }
-    } else if st == "half_day" {
+    } else if st == "half_day" || (out.flags.contains(&day::MISSED_PUNCH) && st != "present") {
+        // A missed punch the day couldn't close: half a day until the reviewer says the person worked.
         "half_day"
     } else {
         "accepted"
@@ -547,6 +551,8 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     let detail = json!({
         "shift": sched.shift_doc,
         "sessions": out.sessions.iter().map(|x| json!({ "start": x.start, "end": x.end, "minutes": x.minutes, "branch_id": x.branch })).collect::<Vec<_>>(),
+        // Every punch of the day in local time, for the daily review's punch issues.
+        "punch_times": input.punches.iter().map(|p| json!({ "at": p.at.format("%H:%M").to_string(), "dir": format!("{:?}", p.dir).to_lowercase() })).collect::<Vec<_>>(),
         "gross_minutes": out.gross_minutes, "break_minutes": out.break_minutes, "deduct_minutes": out.deduct_minutes,
         "late_grace_used": out.late_grace_used, "early_grace_used": out.early_grace_used,
         "late_penalty_minutes": out.late_penalty_minutes, "early_penalty_minutes": out.early_penalty_minutes, "penalty_days": out.penalty_days,
@@ -785,15 +791,23 @@ const SWEEP_AT_ONCE: usize = 5;
 
 // ---------- DY1 / M3 list ----------
 
-/// A day that needs the daily review: absent or half day, late or early, a missed punch or another flag that
-/// needs a person, or unpaid minutes. Days with leave, or late / early turned into a permission, are not.
+/// The flags that send a day to the daily review's Punch issues tab: anything wrong with the punches themselves.
+macro_rules! punch_flags_sql {
+    () => {
+        "ARRAY['missed_punch', 'auto_check_out', 'shift_not_detected', 'no_roster', 'flagged_punch', 'early_arrival_over',
+               'unapproved_exit', 'after_shop_closed', 'session_too_long', 'too_many_punches', 'held_check_in',
+               'window_overlap', 'untagged_punch', 'extra_breaks', 'excess_break', 'break_outside_window', 'punched_on_leave']"
+    };
+}
+
+/// A day that needs the daily review: absent or half day, late or early, a punch issue (missed punch, more
+/// punches than the shift's breaks, a long break…), or unpaid minutes. Days with leave, or late / early turned
+/// into a permission, are not.
 macro_rules! exception_sql {
     () => {
-        "(d.status IN ('absent', 'absent_pending', 'half_day') OR d.late_mark OR d.early_mark OR d.late_minutes > 0 OR d.early_minutes > 0
-          OR d.flags && ARRAY['missed_punch', 'auto_check_out', 'shift_not_detected', 'no_roster', 'flagged_punch', 'early_arrival_over',
-                              'unapproved_exit', 'after_shop_closed', 'session_too_long', 'too_many_punches', 'held_check_in',
-                              'window_overlap', 'untagged_punch']
-          OR coalesce((d.detail->>'deduct_minutes')::int, 0) > 0)"
+        concat!("(d.status IN ('absent', 'absent_pending', 'half_day') OR d.late_mark OR d.early_mark OR d.late_minutes > 0 OR d.early_minutes > 0
+          OR d.flags && ", punch_flags_sql!(), "
+          OR coalesce((d.detail->>'deduct_minutes')::int, 0) > 0)")
     };
 }
 pub(crate) const EXCEPTION: &str = exception_sql!();
@@ -812,10 +826,10 @@ const DAY: &str = concat!("jsonb_build_object('employee', jsonb_build_object('id
     'costed_branches', d.detail->'costed_branches', 'calculated_at', d.calculated_at, 'reason', d.reason,
     -- What the system marks the day as until someone reviews it (the daily review's preselection; older days
     -- calculated before it was stored get the same rule here).
-    'suggested', replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') THEN 'uninformed_leave'
+    'suggested', replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') AND NOT 'missed_punch' = ANY (d.flags) THEN 'uninformed_leave'
         WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
                 WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
-        WHEN d.status = 'half_day' THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day'),
+        WHEN d.status = 'half_day' OR ('missed_punch' = ANY (d.flags) AND d.status <> 'present') THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day'),
     'review', (SELECT jsonb_build_object('id', x.id, 'outcome', x.outcome, 'note', x.note, 'reviewed_at', x.reviewed_at)
                FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL))");
 

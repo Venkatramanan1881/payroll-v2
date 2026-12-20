@@ -18,12 +18,14 @@ import { DailyList } from "./DailyList";
 type Outcome = "present" | "informed_leave" | "uninformed_leave" | "permission" | "mark" | "half_day" | "accepted";
 type Item = {
   employee: { id: string; employee_code: string; full_name: string };
-  employee_id: string; work_date: string; status: string; kind: "absent" | "late_early" | "other";
+  employee_id: string; work_date: string; status: string; kind: "absent" | "late_early" | "punch";
   branch: { id: string; name: string; short_code: string }; department: string | null;
   shift: { code?: string; start?: string; end?: string } | null;
   first_in: string | null; last_out: string | null; net_minutes: number | null;
   late_minutes: number; early_minutes: number; late_mark: boolean; early_mark: boolean; flags: string[];
   permissions_left: number | null; suggested: Outcome;
+  /** Every punch of the day in local time (days calculated before this was stored have none). */
+  punches?: { at: string; dir: "in" | "out" | "untagged" }[] | null;
   review: { id: string; outcome: Outcome; note: string | null; reviewed_at: string; reviewed_by: string | null; leave_type_id: string | null } | null;
   /** Days left this leave year per paid leave type id. */
   leave_left: Record<string, number>;
@@ -31,11 +33,29 @@ type Item = {
 type LeaveType = { id: string; code: string; name: string; paid: boolean; negative_allowed: number };
 type Result = { saved: number; unchanged: number; remaining: number; failed: { employee_id: string; work_date: string; code: string; message: string }[] };
 
+const isLate = (i: Item) => i.late_minutes > 0 || i.early_minutes > 0 || i.late_mark || i.early_mark;
+
+/** The punch cases of the Punch review tab, in order: a day goes in the first whose flags it has. */
+type CaseId = "missed" | "breaks" | "shift" | "check" | "short";
+const CASES: { id: CaseId; title: string; about: string; flags: string[]; bulk: Outcome[] }[] = [
+  { id: "missed", title: "Missed punches", flags: ["missed_punch", "session_too_long", "auto_check_out"], bulk: ["present", "half_day"],
+    about: "Only a check-in or only a check-out, an odd number of punches, a gap too long to be one session, or a check-out added automatically. Present if the person worked; Correct punches to add the missing one." },
+  { id: "breaks", title: "More punches than breaks, and long breaks", flags: ["extra_breaks", "too_many_punches", "excess_break", "break_outside_window"], bulk: ["accepted", "half_day"],
+    about: "Out and back in more often than the shift has breaks, more punches than the day allows, a break longer than allowed, or a break outside its set time." },
+  { id: "shift", title: "Shift not found", flags: ["shift_not_detected", "no_roster", "window_overlap"], bulk: ["accepted"],
+    about: "No roster for the day, no shift matched the punches, or the punch fell between two shifts. Fix the roster, then accept." },
+  { id: "check", title: "Punches to check", flags: ["flagged_punch", "untagged_punch", "after_shop_closed", "held_check_in", "unapproved_exit", "early_arrival_over", "punched_on_leave"], bulk: ["accepted"],
+    about: "A punch held for review (location, device clock), without in / out, after the shop closed, left without approval, came in too early, or punched on a leave day." },
+  { id: "short", title: "Short hours and unpaid minutes", flags: [], bulk: ["accepted", "half_day"],
+    about: "Punches are complete but the hours fall short, so the day is a half day or minutes are cut." },
+];
+const caseOf = (i: Item): CaseId => CASES.find((c) => c.flags.some((f) => i.flags.includes(f)))?.id ?? "short";
+
 /** What the row is about, for the Issue filter. */
 const issue = (i: Item) =>
   i.kind === "absent" ? "Absent"
     : i.kind === "late_early" ? (i.late_minutes > 0 && i.early_minutes > 0 ? "Late and early" : i.late_minutes > 0 ? "Late check-in" : "Early check-out")
-      : i.flags.length ? i.flags.map((f) => f.replace(/_/g, " ")).join(", ") : "Other";
+      : CASES.find((c) => c.id === caseOf(i))!.title;
 
 const LABEL: Record<Outcome, string> = {
   present: "Present", informed_leave: "Informed leave", uninformed_leave: "Uninformed leave", permission: "Permission",
@@ -46,14 +66,19 @@ const CHOICES: Record<Item["kind"], Outcome[]> = {
   absent: ["present", "informed_leave", "uninformed_leave"],
   // A late check-in or early check-out becomes a permission or half a day.
   late_early: ["permission", "half_day"],
-  other: ["accepted", "half_day", "informed_leave", "uninformed_leave"],
+  // Present: the person worked the day (a punch was missed); Accept as is keeps the calculation.
+  punch: ["present", "accepted", "half_day", "informed_leave", "uninformed_leave"],
 };
+/** The choices a row offers: a punch issue on a late or early day can also be a permission. */
+const choices = (i: Item): Outcome[] => (i.kind === "punch" && isLate(i) ? ["permission", ...CHOICES.punch] : CHOICES[i.kind]);
 const BAD: Outcome[] = ["uninformed_leave", "mark"];
 
 // What the day calculation flagged, in plain words.
 const FLAGS: Record<string, string> = {
   missed_punch: "Missed punch", auto_check_out: "Checked out automatically", flagged_punch: "Punch waiting in Punch reviews",
   untagged_punch: "Punch without in/out", session_too_long: "Session too long", too_many_punches: "Too many punches",
+  extra_breaks: "More punches than the shift's breaks", excess_break: "Break too long", break_outside_window: "Break outside its time",
+  punched_on_leave: "Punched on a leave day",
   held_check_in: "Check-in held", unapproved_exit: "Left without approval", window_overlap: "Shift windows overlap",
   early_arrival_over: "Came in too early", shop_closed: "Checked out at shop close", after_shop_closed: "Punched after shop closed",
   shift_not_detected: "Shift not detected", no_roster: "No roster",
@@ -71,6 +96,7 @@ const defaultLeave = (i: Item, types: LeaveType[]) =>
 function facts(i: Item) {
   const bits: string[] = [];
   if (i.kind !== "absent") bits.push(`In ${time(i.first_in)} · Out ${time(i.last_out)} · ${mins(i.net_minutes)}`);
+  if (i.kind === "punch" && i.punches?.length) bits.push(`${i.punches.length} punch${i.punches.length === 1 ? "" : "es"}: ${i.punches.map((p) => p.at + (p.dir === "in" ? " in" : p.dir === "out" ? " out" : "")).join(", ")}`);
   if (i.late_minutes > 0) bits.push(`Late ${i.late_minutes}m`);
   if (i.early_minutes > 0) bits.push(`Left ${i.early_minutes}m early`);
   i.flags.map((f) => FLAGS[f]).filter(Boolean).forEach((f) => bits.push(f));
@@ -81,7 +107,7 @@ function facts(i: Item) {
 function Choice({ item, value, onChange }: { item: Item; value: Outcome; onChange: (o: Outcome) => void }) {
   return (
     <div className="rv-radios" role="radiogroup" aria-label={`Outcome for ${item.employee.full_name}`}>
-      {CHOICES[item.kind].map((o) => (
+      {choices(item).map((o) => (
         <label key={o} className={`rv-radio${value === o ? " on" : ""}${BAD.includes(o) ? " bad" : ""}`}>
           <input type="radio" name={key(item)} checked={value === o} onChange={() => onChange(o)} />
           {LABEL[o]}
@@ -128,12 +154,22 @@ function DailyReview() {
   const items = list.data?.items;
   // A choice this kind no longer offers (an earlier "mark"): kept on a reviewed day, replaced on an open one.
   const fallback = (i: Item): Outcome =>
-    CHOICES[i.kind].includes(i.suggested) ? i.suggested : i.kind === "late_early" ? ((i.permissions_left ?? 0) > 0 ? "permission" : "half_day") : CHOICES[i.kind][0];
+    choices(i).includes(i.suggested) ? i.suggested : i.kind === "late_early" ? ((i.permissions_left ?? 0) > 0 ? "permission" : "half_day") : i.kind === "punch" ? "accepted" : CHOICES[i.kind][0];
   const value = (i: Item): Outcome => pick[key(i)] ?? i.review?.outcome ?? fallback(i);
   const leaveOf = (i: Item) => (value(i) !== "informed_leave" || !types.length ? null : leavePick[key(i)] ?? i.review?.leave_type_id ?? defaultLeave(i, types));
-  const [tab, setTab] = useState<"leave" | "late">("leave");
-  const inTab = (i: Item) => (tab === "leave" ? i.kind === "absent" : i.kind !== "absent");
-  const counts = useMemo(() => ({ leave: (items ?? []).filter((i) => i.kind === "absent").length, late: (items ?? []).filter((i) => i.kind !== "absent").length }), [items]);
+  type Tab = "leave" | "late" | "punch";
+  const [tab, setTab] = useState<Tab>("leave");
+  const tabOf = (i: Item): Tab => (i.kind === "absent" ? "leave" : i.kind === "late_early" ? "late" : "punch");
+  const inTab = (i: Item) => tabOf(i) === tab;
+  const counts = useMemo(() => {
+    const c = { leave: 0, late: 0, punch: 0 };
+    (items ?? []).forEach((i) => c[tabOf(i)]++);
+    return c;
+  }, [items]);
+  // Open on the first tab with something in it.
+  useEffect(() => {
+    if (items?.length && !counts[tab]) setTab((["leave", "late", "punch"] as Tab[]).find((t) => counts[t]) ?? "leave");
+  }, [items]);
   // Column filters over the tab's rows; the bulk buttons and Submit work on the rows that pass.
   const rf = useRowFilters<Item>((items ?? []).filter(inTab), [
     { label: "Employee", get: (i) => i.employee.full_name },
@@ -143,12 +179,14 @@ function DailyReview() {
     { label: "Decision", get: (i) => LABEL[value(i)] },
     { label: "Reviewed", get: (i) => (i.review ? "Reviewed" : "Not reviewed") },
   ] satisfies RowFilterCol<Item>[]);
-  const groups: Record<Item["kind"], Item[]> = { absent: [], late_early: [], other: [] };
+  const groups: Record<Item["kind"], Item[]> = { absent: [], late_early: [], punch: [] };
   rf.filtered.forEach((i) => groups[i.kind].push(i));
-  const setAll = (rows: Item[], o: Outcome) => setPick((p) => ({ ...p, ...Object.fromEntries(rows.filter((r) => CHOICES[r.kind].includes(o)).map((r) => [key(r), o])) }));
+  const byCase = (id: CaseId) => groups.punch.filter((i) => caseOf(i) === id);
+  const setAll = (rows: Item[], o: Outcome) => setPick((p) => ({ ...p, ...Object.fromEntries(rows.filter((r) => choices(r).includes(o)).map((r) => [key(r), o])) }));
   // Each tab submits its own shown rows: open ones always, reviewed ones only when changed.
   const toSend = rf.filtered.filter((i) => !i.review || value(i) !== i.review.outcome || (leaveOf(i) ?? null) !== (i.review.leave_type_id ?? null));
-  const leaveCount = counts.leave, lateCount = counts.late;
+  const leaveCount = counts.leave, lateCount = counts.late, punchCount = counts.punch;
+  const tabCount = counts[tab];
 
   const submit = () =>
     act.run(() => api<Result>("/attendance/review", { body: { items: toSend.map((i) => ({ employee_id: i.employee_id, work_date: i.work_date, outcome: value(i), leave_type_id: leaveOf(i) || undefined })) } })).then((r) => {
@@ -157,7 +195,7 @@ function DailyReview() {
       if (r.remaining === 0 && r.failed.length === 0) router.push(`/attendance/days?date=${f.date}`);
       else {
         // This tab done: on to the other one.
-        if (r.failed.length === 0) setTab(tab === "leave" ? "late" : "leave");
+        if (r.failed.length === 0) setTab(tab === "leave" ? "late" : tab === "late" ? "punch" : "leave");
         list.reload();
       }
     });
@@ -172,7 +210,7 @@ function DailyReview() {
   }
 
   const tick = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-  const section = (title: string, rows: Item[], bulk: Outcome[]) => {
+  const section = (title: string, rows: Item[], bulk: Outcome[], about?: string) => {
     if (!rows.length) return false;
     const chosen = rows.filter((r) => sel.has(key(r)));
     const all = chosen.length === rows.length;
@@ -200,6 +238,7 @@ function DailyReview() {
             {chosen.length > 0 && <Button kind="link" onClick={() => setSel((s) => { const n = new Set(s); chosen.forEach((r) => n.delete(key(r))); return n; })}>Clear</Button>}
           </div>
         }>
+        {about && <p className="muted small" style={{ margin: "0 0 8px" }}>{about}</p>}
         <div className="rv-list">
           {rows.map((i) => (
             <div key={key(i)} className={`rv-row${sel.has(key(i)) ? " picked" : ""}`}>
@@ -232,7 +271,7 @@ function DailyReview() {
 
   return (
     <>
-      <PageHead title="Daily review" sub="Exceptions for the day: absences, late check-ins, early check-outs and missed punches. Normal days, leave and permissions are not shown.">
+      <PageHead title="Daily review" sub="Exceptions for the day: absences, late check-ins and early check-outs, and punch issues (missed punches, more punches than breaks, long breaks). Normal days, leave and permissions are not shown.">
         {can("attendance.punch.import") && <Button kind="main" icon="upload_file" onClick={() => setImporting(true)}>Upload attendance</Button>}
         <Link className="btn" href={`/attendance/days?date=${f.date}`}><Icon name="calendar_month" /> Daily attendance</Link>
       </PageHead>
@@ -283,18 +322,19 @@ function DailyReview() {
           <Tabs value={tab} onChange={setTab} tabs={[
             { value: "leave", label: `Leave review (${leaveCount})` },
             { value: "late", label: `Late & early review (${lateCount})` },
+            { value: "punch", label: `Punch review (${punchCount})` },
           ]} />
-          {(tab === "leave" ? leaveCount : lateCount) > 0 && rf.bar}
-          {(tab === "leave" ? leaveCount : lateCount) > 0 && !rf.filtered.length && <Card><p className="muted">Nothing matches the filters. <button type="button" className="btn link" onClick={rf.clear}>Clear filters</button></p></Card>}
+          {tabCount > 0 && rf.bar}
+          {tabCount > 0 && !rf.filtered.length && <Card><p className="muted">Nothing matches the filters. <button type="button" className="btn link" onClick={rf.clear}>Clear filters</button></p></Card>}
           {tab === "leave" ? (
             leaveCount ? section("Absentees", groups.absent, ["present", "informed_leave", "uninformed_leave"]) : <Card><p className="muted">No absentees on {fmtDate(f.date)}.</p></Card>
-          ) : lateCount ? (
-            <>
-              {section("Late check-in and early check-out", groups.late_early, ["permission", "half_day"])}
-              {section("Missed punches and other flags", groups.other, ["accepted"])}
-            </>
+          ) : tab === "late" ? (
+            lateCount ? section("Late check-in and early check-out", groups.late_early, ["permission", "half_day"])
+              : <Card><p className="muted">No late check-ins or early check-outs on {fmtDate(f.date)}.</p></Card>
+          ) : punchCount ? (
+            <>{CASES.map((c) => <div key={c.id} style={{ display: "contents" }}>{section(c.title, byCase(c.id), c.bulk, c.about)}</div>)}</>
           ) : (
-            <Card><p className="muted">No late check-ins, early check-outs or missed punches on {fmtDate(f.date)}.</p></Card>
+            <Card><p className="muted">No punch issues on {fmtDate(f.date)}: every day has a check-in and check-out within its breaks.</p></Card>
           )}
           <div className="rv-submit">
             <span className="muted small">{list.data!.open} to review on this date · {toSend.length} to save in this tab</span>

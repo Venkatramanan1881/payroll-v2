@@ -191,6 +191,8 @@ pub const AUTO_CHECK_OUT: &str = "auto_check_out";
 pub const FLAGGED_PUNCH: &str = "flagged_punch";
 pub const EXCESS_BREAK: &str = "excess_break";
 pub const BREAK_OUTSIDE_WINDOW: &str = "break_outside_window";
+/// More punches than the shift's breaks allow: in, out, and an out / in pair per break (PR-07).
+pub const EXTRA_BREAKS: &str = "extra_breaks";
 /// Retired: "Suggest" now preselects a permission in the daily review instead of flagging the day.
 pub const PERMISSION_SUGGESTED: &str = "permission_suggested";
 pub const HELD_CHECK_IN: &str = "held_check_in";
@@ -339,8 +341,9 @@ fn round(n: i64, s: &AtSettings) -> i64 {
     }
 }
 
-/// Steps 4–6: clean, read into sessions, validate. Returns (sessions, an "in" left open, any punch left unpaired).
-fn read(punches: &[Punch], s: &AtSettings, flags: &mut Vec<&'static str>, rules: &mut Vec<(&'static str, String)>) -> (Vec<Session>, Option<Punch>, bool) {
+/// Steps 4–6: clean, read into sessions, validate. Returns (sessions, an "in" left open, any punch left unpaired,
+/// punches left after repeats are merged).
+fn read(punches: &[Punch], s: &AtSettings, flags: &mut Vec<&'static str>, rules: &mut Vec<(&'static str, String)>) -> (Vec<Session>, Option<Punch>, bool, usize) {
     let mut ps: Vec<Punch> = punches.to_vec();
     ps.sort_by_key(|p| p.at);
     // PR-02/03: punches of the same direction closer than the window are one punch.
@@ -355,7 +358,8 @@ fn read(punches: &[Punch], s: &AtSettings, flags: &mut Vec<&'static str>, rules:
             _ => kept.push(p),
         }
     }
-    if kept.len() as u32 > s.max_punches_per_day {
+    let count = kept.len();
+    if count as u32 > s.max_punches_per_day {
         flags.push(TOO_MANY_PUNCHES);
     }
     // PR-01: untagged punches are never paired by count; the day is read first-in / last-out (DEC-41).
@@ -404,7 +408,7 @@ fn read(punches: &[Punch], s: &AtSettings, flags: &mut Vec<&'static str>, rules:
     for x in merged.iter_mut() {
         x.minutes = mins(x.start, x.end);
     }
-    (merged, open, unpaired)
+    (merged, open, unpaired, count)
 }
 
 /// How a day's gaps fit the shift's named breaks (BK-09), in minutes.
@@ -465,7 +469,7 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     if counted.len() < d.punches.len() {
         flags.push(AFTER_SHOP_CLOSED);
     }
-    let (mut sessions, open, unpaired) = read(&counted, s, &mut flags, &mut rules);
+    let (mut sessions, open, unpaired, punch_count) = read(&counted, s, &mut flags, &mut rules);
     let span = d.shift.map(|sh| bounds(d.date, sh));
 
     // MP-05 / MP-01 / MP-02 / MP-03: a missing punch (BR-09: never an early check-out).
@@ -597,6 +601,18 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         Some((_, x)) => Some((DayBreak { break_kind: x.break_kind, break_minutes: x.break_minutes, break_start: x.break_start, break_end: x.break_end }, false)),
         None => d.shift.filter(|sh| sh.kind != ShiftKind::Split).and_then(|sh| sh.day_break.or(named.is_empty().then_some(no_break))).map(|b| (b, true)),
     };
+    // PR-07: more punches than in, out and an out / in pair for each break the shift has.
+    if d.shift.is_some() {
+        let allowed = match &own {
+            Some((x, _)) => usize::from(x.break_kind != SessionBreak::None),
+            None if !named.is_empty() && shift_break.is_none() => named.len(),
+            None => usize::from(shift_break.is_some()),
+        };
+        if punch_count > 2 + 2 * allowed {
+            flags.push(EXTRA_BREAKS);
+            rules.push(("PR-07", format!("{punch_count} punches; the shift has {allowed} break{}", if allowed == 1 { "" } else { "s" })));
+        }
+    }
     let (excess, outside) = match span {
         // The session's or shift's own break: fixed in its window, flexible anywhere, or none.
         Some((st, _)) if own.is_some() => {
@@ -626,14 +642,13 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
         _ => (shift_break.map_or(0, |(a, b)| (gap_total - mins(a, b)).max(0)), false),
     };
     // BK-06: break taken beyond the allowance.
+    // Whatever BK-06 does with the minutes, the day goes to the daily review.
     if excess > 0 {
+        flags.push(EXCESS_BREAK);
         match s.excess_break {
             ExcessBreak::Deduct => rules.push(("BK-06", format!("{excess} minutes over the break deducted"))),
             ExcessBreak::EarlyMinutes => early_from_break = excess,
-            ExcessBreak::Permission | ExcessBreak::FlagOnly => {
-                extra_break -= excess;
-                flags.push(EXCESS_BREAK);
-            }
+            ExcessBreak::Permission | ExcessBreak::FlagOnly => extra_break -= excess,
         }
     }
     // BK-07: a break outside the window.
@@ -1371,9 +1386,18 @@ mod tests {
         let r = run(flexible, &[(9, 0), (12, 0), (12, 45), (18, 0)]);
         assert_eq!(r.net_minutes, 540 - 45);
         assert!(r.rules.iter().any(|x| x.0 == "BK-06"));
+        // Deducted, and still sent to the daily review.
+        assert!(r.flags.contains(&EXCESS_BREAK));
+        // PR-07: one break allows four punches; six are two breaks too many for the shift.
+        assert!(!r.flags.contains(&EXTRA_BREAKS));
+        let r = run(flexible, &[(9, 0), (11, 0), (11, 10), (13, 0), (13, 20), (18, 0)]);
+        assert!(r.flags.contains(&EXTRA_BREAKS), "{:?}", r.flags);
         // No break: a straight 9 hours counts in full.
         let none = DayBreak { break_kind: SessionBreak::None, break_minutes: 0, break_start: None, break_end: None };
         assert_eq!(run(none, &[(9, 0), (18, 0)]).net_minutes, 540);
+        // A shift without a break: any out and back in is more punches than it allows.
+        assert!(run(none, &[(9, 0), (13, 0), (13, 30), (18, 0)]).flags.contains(&EXTRA_BREAKS));
+        assert!(!run(none, &[(9, 0), (18, 0)]).flags.contains(&EXTRA_BREAKS));
         // Neither its own break nor templates: no break either; the policy set's break is not used.
         let bare = ShiftTimes::default();
         assert_eq!(calculate(&day(&bare, &s, vec![p(at(9, 0), Dir::In), p(at(18, 0), Dir::Out)])).net_minutes, 540);

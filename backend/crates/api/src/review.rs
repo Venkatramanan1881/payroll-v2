@@ -23,15 +23,19 @@ const PERM: &str = "attendance.regularisation.approve";
 pub(crate) const OUTCOMES: [&str; 7] = ["present", "informed_leave", "uninformed_leave", "permission", "mark", "half_day", "accepted"];
 const MAX_ITEMS: usize = 2000;
 
-/// The kind of exception the day `d` is: absent (no punch), late_early, or other (a flag).
-pub(crate) const KIND: &str = "CASE WHEN d.first_in IS NULL AND d.last_out IS NULL THEN 'absent'
-    WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'late_early' ELSE 'other' END";
+/// The kind of exception the day `d` is, and so its tab in the daily review: absent (no punch; a lone check-out
+/// is a missed punch, not an absence), punch (a punch
+/// issue: it comes first, as a wrong punch makes late / early unreliable), late_early, or punch for the rest
+/// (short hours, unpaid minutes).
+pub(crate) const KIND: &str = concat!("CASE WHEN d.first_in IS NULL AND d.last_out IS NULL AND NOT 'missed_punch' = ANY (d.flags) THEN 'absent'
+    WHEN d.flags && ", punch_flags_sql!(), " THEN 'punch'
+    WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'late_early' ELSE 'punch' END");
 /// The outcome preselected for the day `d`. Late / early is a permission or a half day; days calculated before
 /// that suggested the mark.
-pub(crate) const SUGGESTED: &str = "replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') THEN 'uninformed_leave'
+pub(crate) const SUGGESTED: &str = "replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') AND NOT 'missed_punch' = ANY (d.flags) THEN 'uninformed_leave'
     WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
     WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
-    WHEN d.status = 'half_day' THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day')";
+    WHEN d.status = 'half_day' OR ('missed_punch' = ANY (d.flags) AND d.status <> 'present') THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day')";
 
 const REVIEWED: &str =
     "EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)";
@@ -98,6 +102,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
             'shift', d.detail->'shift', 'first_in', d.first_in, 'last_out', d.last_out, 'net_minutes', d.net_minutes,
             'late_minutes', d.late_minutes, 'early_minutes', d.early_minutes, 'late_mark', d.late_mark, 'early_mark', d.early_mark,
             'flags', to_jsonb(d.flags), 'deduction_days', d.deduction_days, 'permissions_left', d.detail->'permissions_left',
+            'punches', d.detail->'punch_times',
             'suggested', {SUGGESTED},
             'review', {REVIEW})"
     ));

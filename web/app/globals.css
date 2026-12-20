@@ -109,8 +109,11 @@ code, .mono, .code { font-family: "Google Sans Code", ui-monospace, Consolas, mo
 
 /* Cards and KPI tiles */
 .card { background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; box-shadow: var(--shadow); min-width: 0; }
-/* In the app, page cards are frosted glass so the dot glow shows softly through them (menus stay solid). */
-.content .card:not(.menu) { background: color-mix(in srgb, var(--card) 80%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+/* In the app, every card, tile and section bar is frosted glass, so the dot glow shows softly through (menus stay solid). */
+.content .card:not(.menu), .content .section-tabs { background: color-mix(in srgb, var(--card) 66%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(140%); backdrop-filter: blur(10px) saturate(140%); }
+.content .card:not(.menu) .table-scroll thead th { background: color-mix(in srgb, var(--card) 88%, transparent);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--divider); flex-wrap: wrap; }
 .card-head h2 { font-size: 16px; }
 .card-body { padding: 20px; }
@@ -951,11 +954,12 @@ kbd { font-family: var(--mono, monospace); font-size: 11px; padding: 1px 6px; bo
   background: var(--card); box-shadow: 0 4px 18px rgba(0,0,0,.12); border: 1px solid var(--border); }
 
 /* Scrollbars: thin and quiet everywhere, a little darker on hover. */
-* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent; }
+/* Scroll bars in the theme's accent colour. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, transparent); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 35%, transparent); }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--accent) 70%, transparent); }
 ::-webkit-scrollbar-corner, ::-webkit-scrollbar-button { display: none; background: transparent; }
 
 /* Daily review choices: plain radio buttons, the bad outcome red when chosen. */

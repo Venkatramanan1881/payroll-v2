@@ -2,10 +2,10 @@
 import { useEffect, useRef } from "react";
 
 const GAP = 14; // px between dots
-const DOT = 0.8; // dot radius, px
+const DOT = 0.7; // dot radius, px
 const REACH = 150; // how far from the cursor dots react, px
 const LIFT = 10; // how far the nearest dots rise, px
-const GROW = 2.3; // how much bigger the nearest dots get (times)
+const GROW = 1.8; // how much bigger the nearest dots get (times)
 
 /**
  * The dot grid behind the sign-in pages and the app, on a canvas. Around the cursor the dots rise and grow into a soft violet bump,

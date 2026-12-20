@@ -24,12 +24,68 @@ function Kv({ rows }: { rows: [string, React.ReactNode][] }) {
   );
 }
 
+// ---------- Portal access buttons: grant, reset PIN, unlock, remove (shared by Overview and the Portal tab) ----------
+function PortalButtons({ e, reload, sendEmail = true, full = false }: P & { sendEmail?: boolean; full?: boolean }) {
+  const act = useAction();
+  const [pin, setPin] = useState<any>(null);
+  const [remove, setRemove] = useState(false);
+  const has = e.portal_access === "employee_portal";
+  const issue = (path: string) => act.run(() => api(path, { body: { send_email: sendEmail } })).then((r) => r && (setPin(r), reload()));
+  return (
+    <>
+      <span className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        {!full && <Pill value={e.portal_access} />}
+        {!has && <Button kind={full ? "main" : "ghost"} icon={full ? undefined : "key"} onClick={() => issue(`/employees/${e.id}/portal-access`)} disabled={act.busy}>Grant access</Button>}
+        {has && <Button icon="password" onClick={() => issue(`/employees/${e.id}/pin-reset`)} disabled={act.busy}>Reset PIN</Button>}
+        {has && full && <Button icon="lock_open" onClick={() => act.run(() => ok(api(`/employees/${e.id}/unlock`, { method: "POST" }))).then((r) => r && reload())} disabled={act.busy}>Unlock</Button>}
+        {has && <Button kind="danger" onClick={() => setRemove(true)}>Remove access</Button>}
+      </span>
+      <ErrorBox error={remove ? null : act.error} />
+      <Modal center open={!!pin} title="Temporary PIN" onClose={() => setPin(null)} footer={<Button kind="main" onClick={() => setPin(null)}>Done</Button>}>
+        {pin && (
+          <div className="stack">
+            <p>Give this PIN to the employee now. It is shown only once and is not stored.</p>
+            <div style={{ fontSize: 32, letterSpacing: 6 }}>
+              <Code>{pin.temporary_pin}</Code>
+            </div>
+            <p className="muted small">
+              Expires {fmtTime(pin.expires_at)} · {pin.emailed ? "Emailed to the employee" : "Not emailed"}
+            </p>
+          </div>
+        )}
+      </Modal>
+      <ReasonDialog
+        open={remove}
+        title="Remove portal access"
+        confirm="Remove"
+        onClose={() => setRemove(false)}
+        error={act.error}
+        busy={act.busy}
+        onConfirm={(reason) => act.run(() => ok(api(`/employees/${e.id}/portal-access`, { method: "DELETE", body: { reason } }))).then((r) => r && (setRemove(false), reload()))}
+      />
+    </>
+  );
+}
+
 // ---------- Overview: personal (E8), employment, job, enrolment status (E11) ----------
 const cap = (k: string) => k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " ");
 
 export function OverviewTab({ e, reload }: P) {
+  const can = useCan();
   const act = useAction();
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  // Admins change the job and probation from here too; employee code, joining date and status stay as they are
+  // (status goes through a status change request).
+  const exited = e.status?.value === "exited";
+  const canJob = e.can?.edit && !exited;
+  const canProbation = e.status?.value === "probation" && can("employee.probation.extend");
+  const [job, setJob] = useState<{ from: string; reason: string; changes: Job } | null>(null);
+  const [prob, setProb] = useState<{ probation_end_date: string; reason: string } | null>(null);
+  const jobAct = useAction();
+  const probAct = useAction();
+  const saveJob = () =>
+    jobAct.run(() => ok(api(`/employees/${e.id}/job-changes`, { body: { effective_from: job!.from, changes: job!.changes, reason: job!.reason }, version: e.version }))).then((r) => r && (setJob(null), reload()));
+  const saveProb = () => probAct.run(() => ok(api(`/employees/${e.id}/probation`, { method: "PATCH", body: prob, version: e.version }))).then((r) => r && (setProb(null), reload()));
   const savePersonal = () => {
     // Only changed fields; empty → null (clears an optional field).
     const body = Object.fromEntries(PERSONAL.filter((k) => (edit![k] ?? "") !== (e.personal[k] ?? "")).map((k) => [k, edit![k] || null]));
@@ -43,7 +99,7 @@ export function OverviewTab({ e, reload }: P) {
       <Card title="Personal" actions={e.can?.edit && <Button icon="edit" onClick={() => setEdit(Object.fromEntries(PERSONAL.map((k) => [k, e.personal[k] ?? ""])))}>Edit</Button>}>
         <Kv rows={PERSONAL.map((k) => [cap(k), k === "date_of_birth" ? (e.personal[k] && fmtDate(e.personal[k])) : k === "gender" && e.personal[k] ? cap(e.personal[k]) : e.personal[k]])} />
       </Card>
-      <Card title="Employment">
+      <Card title="Employment" actions={canProbation && <Button icon="edit" onClick={() => setProb({ probation_end_date: e.employment?.probation_end_date ?? "", reason: "" })}>Edit</Button>}>
         <Kv
           rows={[
             ["Joining date", fmtDate(e.employment?.joining_date)],
@@ -51,7 +107,7 @@ export function OverviewTab({ e, reload }: P) {
             ["Last working day", fmtDate(e.employment?.last_working_day)],
             ["Exit reason", e.employment?.exit_reason?.name],
             ["Status", <><Pill value={e.status?.value} /> since {fmtDate(e.status?.since)}</>],
-            ["Portal access", <Pill value={e.portal_access} />],
+            ["Portal access", e.can?.issue_pin && !exited ? <PortalButtons e={e} reload={reload} /> : <Pill value={e.portal_access} />],
             [
               "Enrolment status",
               e.can?.edit ? (
@@ -69,7 +125,7 @@ export function OverviewTab({ e, reload }: P) {
           ]}
         />
       </Card>
-      <Card title={`Job (from ${fmtDate(j.valid_from)})`}>
+      <Card title={`Job (from ${fmtDate(j.valid_from)})`} actions={canJob && <Button icon="edit" onClick={() => setJob({ from: today(), reason: "", changes: {} })}>Edit</Button>}>
         <Kv
           rows={[
             ["Master branch", named(j.master_branch)],
@@ -110,6 +166,58 @@ export function OverviewTab({ e, reload }: P) {
           </div>
         )}
         <ErrorBox error={act.error} fields={PERSONAL.map((k) => `personal.${k}`)} />
+      </Modal>
+      <Modal
+        open={!!job}
+        wide
+        title="Edit job details"
+        onClose={() => setJob(null)}
+        footer={
+          <>
+            <Button onClick={() => setJob(null)}>Cancel</Button>
+            <Button kind="main" onClick={saveJob} disabled={jobAct.busy || !job || !Object.keys(job.changes).length}>Save</Button>
+          </>
+        }
+      >
+        {job && (
+          <div className="stack">
+            <div className="grid2">
+              <Field label="Effective from" name="effective_from" error={jobAct.error} hint="Today, or a past date to correct from then; a future date schedules it">
+                <DateInput value={job.from} onChange={(x) => setJob({ ...job, from: x.target.value })} />
+              </Field>
+              <Field label="Reason" name="reason" error={jobAct.error}>
+                <input value={job.reason} onChange={(x) => setJob({ ...job, reason: x.target.value })} placeholder="e.g. Promotion, correction" />
+              </Field>
+            </div>
+            <p className="muted small">Change only what moves. The old details stay in History.</p>
+            <JobFields value={{ ...jobIds(e.job), ...job.changes }} onChange={(k, v) => setJob({ ...job, changes: { ...job.changes, [k]: v } })} error={jobAct.error} prefix="changes." />
+            <ErrorBox error={jobAct.error} fields={["effective_from", "reason", ...jobAct.error?.errors.map((x) => x.field).filter((f) => f.startsWith("changes.")) ?? []]} />
+          </div>
+        )}
+      </Modal>
+      <Modal
+        open={!!prob}
+        center
+        title="Edit probation"
+        onClose={() => setProb(null)}
+        footer={
+          <>
+            <Button onClick={() => setProb(null)}>Cancel</Button>
+            <Button kind="main" onClick={saveProb} disabled={probAct.busy}>Save</Button>
+          </>
+        }
+      >
+        {prob && (
+          <div className="stack">
+            <Field label="Probation end date" name="probation_end_date" error={probAct.error}>
+              <DateInput value={prob.probation_end_date} onChange={(x) => setProb({ ...prob, probation_end_date: x.target.value })} />
+            </Field>
+            <Field label="Reason" name="reason" error={probAct.error}>
+              <input value={prob.reason} onChange={(x) => setProb({ ...prob, reason: x.target.value })} />
+            </Field>
+            <ErrorBox error={probAct.error} fields={["probation_end_date", "reason"]} />
+          </div>
+        )}
       </Modal>
     </div>
   );
@@ -297,11 +405,8 @@ export function PortalTab({ e, reload }: P) {
   const can = useCan();
   const act = useAction();
   const devices = useApi<any[]>(e.can?.issue_pin ? `/employees/${e.id}/devices` : null);
-  const [pin, setPin] = useState<any>(null);
   const [sendEmail, setSendEmail] = useState(true);
-  const [ask, setAsk] = useState<"remove" | "binding" | null>(null);
-  const has = e.portal_access === "employee_portal";
-  const issue = (path: string) => act.run(() => api(path, { body: { send_email: sendEmail } })).then((r) => r && (setPin(r), reload()));
+  const [ask, setAsk] = useState<"binding" | null>(null);
   return (
     <div className="stack">
       {e.can?.issue_pin && (
@@ -313,13 +418,7 @@ export function PortalTab({ e, reload }: P) {
             <label className="check">
               <input type="checkbox" checked={sendEmail} onChange={(x) => setSendEmail(x.target.checked)} /> Email the temporary PIN to the employee
             </label>
-            <div className="row">
-              {!has && <Button kind="main" onClick={() => issue(`/employees/${e.id}/portal-access`)} disabled={act.busy}>Grant access</Button>}
-              {has && <Button icon="password" onClick={() => issue(`/employees/${e.id}/pin-reset`)} disabled={act.busy}>Reset PIN</Button>}
-              {has && <Button icon="lock_open" onClick={() => act.run(() => ok(api(`/employees/${e.id}/unlock`, { method: "POST" }))).then((r) => r && reload())} disabled={act.busy}>Unlock</Button>}
-              {has && <Button kind="danger" onClick={() => setAsk("remove")}>Remove access</Button>}
-            </div>
-            <ErrorBox error={ask ? null : act.error} />
+            <PortalButtons e={e} reload={reload} sendEmail={sendEmail} full />
           </div>
         </Card>
       )}
@@ -333,34 +432,17 @@ export function PortalTab({ e, reload }: P) {
           <p className="muted">The next app sign-in binds the new phone.</p>
         </Card>
       )}
-      <Modal center open={!!pin} title="Temporary PIN" onClose={() => setPin(null)} footer={<Button kind="main" onClick={() => setPin(null)}>Done</Button>}>
-        {pin && (
-          <div className="stack">
-            <p>Give this PIN to the employee now. It is shown only once and is not stored.</p>
-            <div style={{ fontSize: 32, letterSpacing: 6 }}>
-              <Code>{pin.temporary_pin}</Code>
-            </div>
-            <p className="muted small">
-              Expires {fmtTime(pin.expires_at)} · {pin.emailed ? "Emailed to the employee" : "Not emailed"}
-            </p>
-          </div>
-        )}
-      </Modal>
       <ReasonDialog
         open={!!ask}
-        title={ask === "remove" ? "Remove portal access" : "Reset phone binding"}
-        confirm={ask === "remove" ? "Remove" : "Reset"}
+        title="Reset phone binding"
+        confirm="Reset"
         onClose={() => setAsk(null)}
         error={act.error}
         busy={act.busy}
         onConfirm={(reason) =>
           act
             .run(() =>
-              ok(
-                ask === "remove"
-                  ? api(`/employees/${e.id}/portal-access`, { method: "DELETE", body: { reason } })
-                  : api(`/attendance/employees/${e.id}/device-binding/reset`, { body: { reason } }),
-              ),
+              ok(api(`/attendance/employees/${e.id}/device-binding/reset`, { body: { reason } })),
             )
             .then((r) => r && (setAsk(null), reload(), void devices.reload()))
         }

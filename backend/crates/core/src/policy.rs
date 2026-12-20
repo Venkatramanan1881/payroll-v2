@@ -500,6 +500,7 @@ fn rules(s: &AtSettings) -> SettingErrors {
     need(s.flexible_expected_minutes.is_none_or(|m| (60..=1440).contains(&m)), "flexible_expected_minutes", "1 to 24 hours");
     need(s.flexible_max_minutes.is_none_or(|m| (60..=1440).contains(&m)), "flexible_max_minutes", "1 to 24 hours");
     need(s.max_punches_per_day >= 2, "max_punches_per_day", "At least 2");
+    need(s.repeat_punch_seconds <= 600, "repeat_punch_seconds", "0 to 600 seconds (10 minutes)");
     need((1..=24).contains(&s.max_session_hours), "max_session_hours", "1 to 24 hours");
     let window = matches!(s.break_type, BreakType::Window);
     match (s.break_window_start, s.break_window_end) {
@@ -557,10 +558,10 @@ pub const REMOVED: [(&str, &str); 6] = [
 
 /// Settings the platform fixes, kept in the document but not offered in the editor (the schema marks them
 /// `x-fixed` with the reason). Vendor support can still change one for an organisation whose device misbehaves.
-pub const FIXED: [(&str, &str); 6] = [
+/// The repeat-punch window (PR-02/03) is the organisation's own: it alone decides repeat punches, which never go
+/// to the daily review.
+pub const FIXED: [(&str, &str); 4] = [
     ("shift_overlap", "A punch inside two shifts' windows goes to the nearer shift start or end"),
-    ("repeat_punch_seconds", "Repeat punches within 60 seconds are one punch"),
-    ("repeat_punch_keep", "The first of repeat punches is kept"),
     ("min_gap_minutes", "Sessions less than 5 minutes apart are joined"),
     ("max_session_hours", "Sessions over 16 hours are flagged"),
     ("max_punches_per_day", "More than 12 punches a day are flagged"),

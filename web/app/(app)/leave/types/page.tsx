@@ -1,4 +1,5 @@
 "use client";
+import { SETTING_HELP } from "@/lib/setting-help";
 import Link from "next/link";
 import { useState } from "react";
 import { Button, Card, Code, ErrorBox, Field, Modal, MultiSelect, PageHead, Pill, ReasonDialog, Select, Table, TabTools } from "@/components/ui";
@@ -156,48 +157,48 @@ export default function LeaveTypes() {
       >
         <h3 className="set-head">The leave</h3>
         <div className="grid2">
-          <Field label="Code" name="code" error={act.error} hint="Up to 8 letters, such as CL" required><input value={f.code ?? ""} onChange={(e) => set({ code: e.target.value.toUpperCase() })} /></Field>
-          <Field label="Name" name="name" error={act.error} required><input value={f.name ?? ""} onChange={(e) => set({ name: e.target.value })} /></Field>
-          <Field label="Pay" name="paid" error={act.error}>
+          <Field label="Code" name="code" info={SETTING_HELP["leave.code"]} error={act.error} hint="Up to 8 letters, such as CL" required><input value={f.code ?? ""} onChange={(e) => set({ code: e.target.value.toUpperCase() })} /></Field>
+          <Field label="Name" name="name" info={SETTING_HELP["leave.name"]} error={act.error} required><input value={f.name ?? ""} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label="Pay" name="paid" info={SETTING_HELP["leave.paid"]} error={act.error}>
             <Select value={f.paid ? "paid" : "unpaid"} onChange={(v) => set({ paid: v === "paid", credit_method: v === "paid" ? (f.credit_method === "none" ? "monthly" : f.credit_method) : "none" })} options={[{ value: "paid", label: "Paid, from a balance" }, { value: "unpaid", label: "Unpaid (loss of pay)" }]} />
           </Field>
-          <Field label="Half days" name="half_day" error={act.error}><Check label="Can be taken as a half day" value={f.half_day} onChange={(v) => set({ half_day: v })} /></Field>
+          <Field label="Half days" name="half_day" info={SETTING_HELP["leave.half_day"]} error={act.error}><Check label="Can be taken as a half day" value={f.half_day} onChange={(v) => set({ half_day: v })} /></Field>
         </div>
 
         {f.paid && (
           <>
             <h3 className="set-head">How it builds up</h3>
             <div className="grid2">
-              <Field label="Credit" name="credit_method" error={act.error} wide>
+              <Field label="Credit" name="credit_method" info={SETTING_HELP["leave.credit_method"]} error={act.error} wide>
                 <Select value={f.credit_method} onChange={(v) => set({ credit_method: v, ...(v === "monthly" || v === "quarterly" ? {} : { lapse_each_period: false }) })} options={opts(METHODS)} />
               </Field>
               {f.credit_method !== "none" && (
-                <Field label={f.credit_method === "yearly_grant" ? "Days a year" : f.credit_method === "days_worked" ? "Days credited each time" : `Days each ${f.credit_method === "quarterly" ? "quarter" : "month"}`} name="credit_days" error={act.error}>
+                <Field label={f.credit_method === "yearly_grant" ? "Days a year" : f.credit_method === "days_worked" ? "Days credited each time" : `Days each ${f.credit_method === "quarterly" ? "quarter" : "month"}`} name="credit_days" info={SETTING_HELP["leave.credit_days"]} error={act.error}>
                   <Num value={f.credit_days} onChange={(v) => set({ credit_days: v ?? 0 })} />
                 </Field>
               )}
               {f.credit_method === "days_worked" && (
-                <Field label="For every … days worked" name="days_worked_per_credit" error={act.error} hint="Present days; a half day counts half">
+                <Field label="For every … days worked" name="days_worked_per_credit" info={SETTING_HELP["leave.days_worked_per_credit"]} error={act.error} hint="Present days; a half day counts half">
                   <Num value={f.days_worked_per_credit} step={1} min={1} onChange={(v) => set({ days_worked_per_credit: v })} />
                 </Field>
               )}
               {(f.credit_method === "monthly" || f.credit_method === "quarterly") && !f.lapse_each_period && (
-                <Field label="Credited on" name="credit_at_start" error={act.error}>
+                <Field label="Credited on" name="credit_at_start" info={SETTING_HELP["leave.credit_at_start"]} error={act.error}>
                   <Select value={f.credit_at_start ? "start" : "end"} onChange={(v) => set({ credit_at_start: v === "start" })} options={[{ value: "end", label: "The last day of the period" }, { value: "start", label: "The first day of the period" }]} />
                 </Field>
               )}
               {f.credit_method !== "none" && (
-                <Field label="Joiners in the middle of a period" name="joiner_rule" error={act.error} hint="The default; HR can choose per joiner when adding them">
+                <Field label="Joiners in the middle of a period" name="joiner_rule" info={SETTING_HELP["leave.joiner_rule"]} error={act.error} hint="The default; HR can choose per joiner when adding them">
                   <Select value={f.joiner_rule} onChange={(v) => set({ joiner_rule: v })} options={opts(JOINER)} />
                 </Field>
               )}
-              <Field label="Most days a balance can hold" name="max_balance" error={act.error} hint="Empty = no limit"><Num value={f.max_balance} onChange={(v) => set({ max_balance: v })} placeholder="No limit" /></Field>
-              <Field label="Can go below zero by" name="negative_allowed" error={act.error} hint="Days; 0 = never below zero"><Num value={f.negative_allowed} onChange={(v) => set({ negative_allowed: v ?? 0 })} /></Field>
+              <Field label="Most days a balance can hold" name="max_balance" info={SETTING_HELP["leave.max_balance"]} error={act.error} hint="Empty = no limit"><Num value={f.max_balance} onChange={(v) => set({ max_balance: v })} placeholder="No limit" /></Field>
+              <Field label="Can go below zero by" name="negative_allowed" info={SETTING_HELP["leave.negative_allowed"]} error={act.error} hint="Days; 0 = never below zero"><Num value={f.negative_allowed} onChange={(v) => set({ negative_allowed: v ?? 0 })} /></Field>
             </div>
 
             <h3 className="set-head">End of the leave year</h3>
             <div className="grid2">
-              <Field label="Unused days" name="year_end" error={act.error} wide hint={f.lapse_each_period ? `Each ${f.credit_method === "quarterly" ? "quarter" : "month"}'s days are credited on its first day and must be used by its last day.` : undefined}>
+              <Field label="Unused days" name="year_end" info={SETTING_HELP["leave.year_end"]} error={act.error} wide hint={f.lapse_each_period ? `Each ${f.credit_method === "quarterly" ? "quarter" : "month"}'s days are credited on its first day and must be used by its last day.` : undefined}>
                 <Select
                   value={f.lapse_each_period ? "period" : f.year_end}
                   onChange={(v) => set(v === "period" ? { lapse_each_period: true, year_end: "lapse", credit_at_start: true } : { lapse_each_period: false, year_end: v })}
@@ -210,12 +211,12 @@ export default function LeaveTypes() {
                 />
               </Field>
               {(f.year_end === "carry_forward" || f.year_end === "carry_then_encash") && (
-                <Field label="Carry forward up to" name="carry_max" error={act.error} hint="Days; empty = all"><Num value={f.carry_max} onChange={(v) => set({ carry_max: v })} placeholder="All" /></Field>
+                <Field label="Carry forward up to" name="carry_max" info={SETTING_HELP["leave.carry_max"]} error={act.error} hint="Days; empty = all"><Num value={f.carry_max} onChange={(v) => set({ carry_max: v })} placeholder="All" /></Field>
               )}
               {(f.year_end === "encash" || f.year_end === "carry_then_encash") && (
                 <>
-                  <Field label="Encash up to" name="encash_max" error={act.error} hint="Days; empty = all"><Num value={f.encash_max} onChange={(v) => set({ encash_max: v })} placeholder="All" /></Field>
-                  <Field label="Each encashed day pays" name="encash_rate" error={act.error} hint="Times one day's pay, such as 2 for twice">
+                  <Field label="Encash up to" name="encash_max" info={SETTING_HELP["leave.encash_max"]} error={act.error} hint="Days; empty = all"><Num value={f.encash_max} onChange={(v) => set({ encash_max: v })} placeholder="All" /></Field>
+                  <Field label="Each encashed day pays" name="encash_rate" info={SETTING_HELP["leave.encash_rate"]} error={act.error} hint="Times one day's pay, such as 2 for twice">
                     <Num value={f.encash_rate} step={0.25} min={0.25} onChange={(v) => set({ encash_rate: v ?? 1 })} />
                   </Field>
                 </>
@@ -226,25 +227,25 @@ export default function LeaveTypes() {
 
         <h3 className="set-head">Asking for it</h3>
         <div className="grid2">
-          <Field label="Notice needed" name="min_notice_days" error={act.error} hint="Days before the leave starts"><Num value={f.min_notice_days} step={1} onChange={(v) => set({ min_notice_days: v ?? 0 })} /></Field>
-          <Field label="Most days in one request" name="max_consecutive_days" error={act.error} hint="Empty = no limit"><Num value={f.max_consecutive_days} step={1} min={1} onChange={(v) => set({ max_consecutive_days: v })} placeholder="No limit" /></Field>
-          <Field label="Can be asked for after the day, within" name="back_date_days" error={act.error} hint="Days; empty = not after the day">
+          <Field label="Notice needed" name="min_notice_days" info={SETTING_HELP["leave.min_notice_days"]} error={act.error} hint="Days before the leave starts"><Num value={f.min_notice_days} step={1} onChange={(v) => set({ min_notice_days: v ?? 0 })} /></Field>
+          <Field label="Most days in one request" name="max_consecutive_days" info={SETTING_HELP["leave.max_consecutive_days"]} error={act.error} hint="Empty = no limit"><Num value={f.max_consecutive_days} step={1} min={1} onChange={(v) => set({ max_consecutive_days: v })} placeholder="No limit" /></Field>
+          <Field label="Can be asked for after the day, within" name="back_date_days" info={SETTING_HELP["leave.back_date_days"]} error={act.error} hint="Days; empty = not after the day">
             <Num value={f.back_date_days} step={1} onChange={(v) => set({ back_date_days: v })} placeholder="Not allowed" />
           </Field>
-          <Field label="Sandwich rule" name="sandwich" error={act.error} hint="When the rule is on in the policy">
+          <Field label="Sandwich rule" name="sandwich" info={SETTING_HELP["leave.sandwich"]} error={act.error} hint="When the rule is on in the policy">
             <Check label="Off days between leave days count as this leave" value={f.sandwich} onChange={(v) => set({ sandwich: v })} />
           </Field>
         </div>
 
         <h3 className="set-head">Who gets it</h3>
         <div className="grid2">
-          <Field label="Employee types" name="employee_type_ids" error={act.error} hint="None chosen = all">
+          <Field label="Employee types" name="employee_type_ids" info={SETTING_HELP["leave.employee_type_ids"]} error={act.error} hint="None chosen = all">
             <MultiSelect value={f.employee_type_ids ?? []} onChange={(v) => set({ employee_type_ids: v })} options={types.options} placeholder="All employee types" />
           </Field>
-          <Field label="Categories" name="category_ids" error={act.error} hint="None chosen = all">
+          <Field label="Categories" name="category_ids" info={SETTING_HELP["leave.category_ids"]} error={act.error} hint="None chosen = all">
             <MultiSelect value={f.category_ids ?? []} onChange={(v) => set({ category_ids: v })} options={cats.options} placeholder="All categories" />
           </Field>
-          <Field label="Probation" name="after_probation" error={act.error}><Check label="Only after probation ends" value={f.after_probation} onChange={(v) => set({ after_probation: v })} /></Field>
+          <Field label="Probation" name="after_probation" info={SETTING_HELP["leave.after_probation"]} error={act.error}><Check label="Only after probation ends" value={f.after_probation} onChange={(v) => set({ after_probation: v })} /></Field>
         </div>
         <ErrorBox error={act.error} fields={KEYS as string[]} />
       </Modal>

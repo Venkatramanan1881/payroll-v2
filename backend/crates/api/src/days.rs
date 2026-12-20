@@ -30,9 +30,14 @@ const CORRECT: &str = "attendance.day.correct";
 const LOOKBACK_DAYS: i64 = 62;
 /// Days the nightly sweep looks at (UA-01 pending → absent, days without punches).
 const SWEEP_DAYS: i64 = 8;
+/// The punch issues of punch_flags_sql! (the daily review's Punch review tab), for the preselected outcome.
+const PUNCH_FLAGS: [&str; 17] = ["missed_punch", "auto_check_out", "shift_not_detected", "no_roster", "flagged_punch", "early_arrival_over",
+    "unapproved_exit", "after_shop_closed", "session_too_long", "too_many_punches", "held_check_in", "window_overlap", "untagged_punch",
+    "extra_breaks", "excess_break", "break_outside_window", "punched_on_leave"];
 /// Bumped when the calculation changes, so the next recalculation rewrites days whose inputs didn't change
-/// (3: more punches than the shift's breaks, long breaks always flagged, a lone check-out is a missed punch).
-const ENGINE: u32 = 3;
+/// (3: more punches than the shift's breaks, long breaks always flagged, a lone check-out is a missed punch;
+/// 4: punch issues preselected as flagged).
+const ENGINE: u32 = 4;
 
 /// The expected schedule on a date (ScheduleResolver, DOMAIN_MODEL §5).
 pub(crate) struct Sched {
@@ -503,6 +508,9 @@ pub(crate) async fn recalc_day(tx: &mut Tx, org: Uuid, employee: Uuid, d: NaiveD
     } else if st == "half_day" || (out.flags.contains(&day::MISSED_PUNCH) && st != "present") {
         // A missed punch the day couldn't close: half a day until the reviewer says the person worked.
         "half_day"
+    } else if out.flags.iter().any(|f| PUNCH_FLAGS.contains(f)) {
+        // A punch issue is flagged for follow-up, never accepted silently.
+        "flagged"
     } else {
         "accepted"
     };
@@ -829,7 +837,8 @@ const DAY: &str = concat!("jsonb_build_object('employee', jsonb_build_object('id
     'suggested', replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') AND NOT 'missed_punch' = ANY (d.flags) THEN 'uninformed_leave'
         WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
                 WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
-        WHEN d.status = 'half_day' OR ('missed_punch' = ANY (d.flags) AND d.status <> 'present') THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day'),
+        WHEN d.status = 'half_day' OR ('missed_punch' = ANY (d.flags) AND d.status <> 'present') THEN 'half_day'
+        WHEN d.flags && ", punch_flags_sql!(), " THEN 'flagged' ELSE 'accepted' END), 'mark', 'half_day'),
     'review', (SELECT jsonb_build_object('id', x.id, 'outcome', x.outcome, 'note', x.note, 'reviewed_at', x.reviewed_at)
                FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL))");
 
@@ -1067,4 +1076,14 @@ pub async fn my_roster(ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Valu
     let to = to.unwrap_or(from + Duration::days(13));
     let Json(mut v) = crate::roster::view(ctx, RawQuery(Some(format!("from={from}&to={to}&employee_id={me}")))).await?;
     Ok(Json(v["rows"].get_mut(0).map(Value::take).unwrap_or(json!({ "entries": {} }))))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn punch_flags_match_the_sql_list() {
+        let sql = punch_flags_sql!();
+        let listed: Vec<&str> = sql.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(listed, super::PUNCH_FLAGS.to_vec());
+    }
 }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { ApiError } from "@/lib/api";
+import type { Help } from "@/lib/setting-help";
 import { locate } from "@/lib/nav";
 import { SegTabs } from "./SegTabs";
 
@@ -323,6 +324,7 @@ export function Field({
   children,
   wide,
   required,
+  info,
 }: {
   label: string;
   name?: string;
@@ -332,6 +334,8 @@ export function Field({
   wide?: boolean;
   /** Shows a red asterisk; the server still decides. */
   required?: boolean;
+  /** An ⓘ beside the label explaining the field, with an example. */
+  info?: Help;
 }) {
   const msg = name && error ? error.field(name) : undefined;
   return (
@@ -339,10 +343,39 @@ export function Field({
       <span>
         {label}
         {required && <b className="req" title="Required"> *</b>}
+        {info && <InfoTip label={label} help={info} />}
       </span>
       {children}
       {msg ? <small className="err">{msg}</small> : hint ? <small className="muted">{hint}</small> : null}
     </label>
+  );
+}
+
+/** ⓘ beside a setting: opens what it does in plain English and an example. Closes on Escape or a click outside. */
+export function InfoTip({ label, help }: { label: string; help: Help }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: globalThis.MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", out);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <span className="info-tip" ref={ref}>
+      <button type="button" className="info-btn" aria-label={`What "${label}" means`} aria-expanded={open}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(!open); }}>
+        <Icon name="info" size={16} />
+      </button>
+      {open && (
+        <span className="info-pop" role="note">
+          <span>{help.what}</span>
+          <span className="info-eg"><b>Example:</b> {help.eg}</span>
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -618,7 +651,7 @@ export function Modal({ open, title, onClose, children, footer, wide, center }: 
 }
 
 const GOOD = ["active", "approved", "present", "reviewed", "ok", "leave", "informed_leave", "permission", "accepted", "enrolled", "finalised", "done", "effective", "completed", "employee_portal"];
-const WARN = ["pending", "escalated", "pending_approval", "probation", "notice", "draft", "scheduled", "provisional", "half_day", "processing", "queued", "irregular", "to_review", "yet_to_review", "mark"];
+const WARN = ["pending", "escalated", "pending_approval", "probation", "notice", "draft", "scheduled", "provisional", "half_day", "processing", "queued", "irregular", "to_review", "yet_to_review", "mark", "flagged"];
 const BAD = ["inactive", "rejected", "auto_rejected", "exited", "absent", "suspended", "discarded", "failed", "locked", "voided", "withdrawn", "cancelled", "uninformed_leave"];
 export function Pill({ value }: { value?: string | null }) {
   if (!value) return <span className="muted">—</span>;

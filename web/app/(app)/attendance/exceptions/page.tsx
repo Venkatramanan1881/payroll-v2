@@ -15,7 +15,7 @@ import { ImportPanel } from "../_import";
 import { DateInput } from "@/components/DateTime";
 import { DailyList } from "./DailyList";
 
-type Outcome = "present" | "informed_leave" | "uninformed_leave" | "permission" | "mark" | "half_day" | "accepted";
+type Outcome = "present" | "informed_leave" | "uninformed_leave" | "permission" | "mark" | "half_day" | "accepted" | "flagged";
 type Item = {
   employee: { id: string; employee_code: string; full_name: string };
   employee_id: string; work_date: string; status: string; kind: "absent" | "late_early" | "punch";
@@ -40,13 +40,13 @@ type CaseId = "missed" | "breaks" | "shift" | "check" | "short";
 const CASES: { id: CaseId; title: string; about: string; flags: string[]; bulk: Outcome[] }[] = [
   { id: "missed", title: "Missed punches", flags: ["missed_punch", "session_too_long", "auto_check_out"], bulk: ["present", "half_day"],
     about: "Only a check-in or only a check-out, an odd number of punches, a gap too long to be one session, or a check-out added automatically. Present if the person worked; Correct punches to add the missing one." },
-  { id: "breaks", title: "More punches than breaks, and long breaks", flags: ["extra_breaks", "too_many_punches", "excess_break", "break_outside_window"], bulk: ["accepted", "half_day"],
+  { id: "breaks", title: "More punches than breaks, and long breaks", flags: ["extra_breaks", "too_many_punches", "excess_break", "break_outside_window"], bulk: ["flagged", "half_day"],
     about: "Out and back in more often than the shift has breaks, more punches than the day allows, a break longer than allowed, or a break outside its set time." },
-  { id: "shift", title: "Shift not found", flags: ["shift_not_detected", "no_roster", "window_overlap"], bulk: ["accepted"],
-    about: "No roster for the day, no shift matched the punches, or the punch fell between two shifts. Fix the roster, then accept." },
-  { id: "check", title: "Punches to check", flags: ["flagged_punch", "untagged_punch", "after_shop_closed", "held_check_in", "unapproved_exit", "early_arrival_over", "punched_on_leave"], bulk: ["accepted"],
+  { id: "shift", title: "Shift not found", flags: ["shift_not_detected", "no_roster", "window_overlap"], bulk: ["flagged"],
+    about: "No roster for the day, no shift matched the punches, or the punch fell between two shifts. Fix the roster, or flag it." },
+  { id: "check", title: "Punches to check", flags: ["flagged_punch", "untagged_punch", "after_shop_closed", "held_check_in", "unapproved_exit", "early_arrival_over", "punched_on_leave"], bulk: ["flagged"],
     about: "A punch held for review (location, device clock), without in / out, after the shop closed, left without approval, came in too early, or punched on a leave day." },
-  { id: "short", title: "Short hours and unpaid minutes", flags: [], bulk: ["accepted", "half_day"],
+  { id: "short", title: "Short hours and unpaid minutes", flags: [], bulk: ["half_day", "flagged"],
     about: "Punches are complete but the hours fall short, so the day is a half day or minutes are cut." },
 ];
 const caseOf = (i: Item): CaseId => CASES.find((c) => c.flags.some((f) => i.flags.includes(f)))?.id ?? "short";
@@ -59,18 +59,23 @@ const issue = (i: Item) =>
 
 const LABEL: Record<Outcome, string> = {
   present: "Present", informed_leave: "Informed leave", uninformed_leave: "Uninformed leave", permission: "Permission",
-  mark: "Late / early mark", half_day: "Half day", accepted: "Accept as is",
+  mark: "Late / early mark", half_day: "Half day", accepted: "Accept as is", flagged: "Flag",
 };
 const CHOICES: Record<Item["kind"], Outcome[]> = {
   // Present: worked, but no punch reached the system.
   absent: ["present", "informed_leave", "uninformed_leave"],
   // A late check-in or early check-out becomes a permission or half a day.
   late_early: ["permission", "half_day"],
-  // Present: the person worked the day (a punch was missed); Accept as is keeps the calculation.
-  punch: ["present", "accepted", "half_day", "informed_leave", "uninformed_leave"],
+  // Present: the person worked the day (a punch was missed). Flag: keep the calculation and list the day as an
+  // irregular punch to follow up; a punch issue is never accepted silently.
+  punch: ["present", "flagged", "half_day", "informed_leave", "uninformed_leave"],
 };
-/** The choices a row offers: a punch issue on a late or early day can also be a permission. */
-const choices = (i: Item): Outcome[] => (i.kind === "punch" && isLate(i) ? ["permission", ...CHOICES.punch] : CHOICES[i.kind]);
+/** The choices a row offers: a punch issue on a late or early day can also be a permission; a day reviewed
+ *  earlier as "Accept as is" keeps that choice on screen. */
+const choices = (i: Item): Outcome[] => {
+  const base = i.kind === "punch" && isLate(i) ? ["permission" as Outcome, ...CHOICES.punch] : CHOICES[i.kind];
+  return i.review?.outcome === "accepted" && !base.includes("accepted") ? [...base, "accepted"] : base;
+};
 const BAD: Outcome[] = ["uninformed_leave", "mark"];
 
 // What the day calculation flagged, in plain words.
@@ -154,7 +159,7 @@ function DailyReview() {
   const items = list.data?.items;
   // A choice this kind no longer offers (an earlier "mark"): kept on a reviewed day, replaced on an open one.
   const fallback = (i: Item): Outcome =>
-    choices(i).includes(i.suggested) ? i.suggested : i.kind === "late_early" ? ((i.permissions_left ?? 0) > 0 ? "permission" : "half_day") : i.kind === "punch" ? "accepted" : CHOICES[i.kind][0];
+    choices(i).includes(i.suggested) ? i.suggested : i.kind === "late_early" ? ((i.permissions_left ?? 0) > 0 ? "permission" : "half_day") : i.kind === "punch" ? "flagged" : CHOICES[i.kind][0];
   const value = (i: Item): Outcome => pick[key(i)] ?? i.review?.outcome ?? fallback(i);
   const leaveOf = (i: Item) => (value(i) !== "informed_leave" || !types.length ? null : leavePick[key(i)] ?? i.review?.leave_type_id ?? defaultLeave(i, types));
   type Tab = "leave" | "late" | "punch";

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
-import { optLabel, Select } from "./ui";
+import { InfoTip, optLabel, Select } from "./ui";
+import { Help, SETTING_HELP } from "@/lib/setting-help";
 
 /** One setting's description: from the policy JSON schema, or guessed from its current value. */
 export type SettingMeta = {
@@ -20,6 +21,8 @@ export type SettingMeta = {
   options?: string[];
   /** Hide the row unless this returns true for the current values. */
   when?: (values: Record<string, unknown>) => boolean;
+  /** The ⓘ text; by default SETTING_HELP[key]. */
+  help?: Help;
   /** Own editor for a structured value (shown full width). */
   custom?: (value: unknown, set: (v: unknown) => void, readOnly?: boolean) => React.ReactNode;
 };
@@ -110,7 +113,10 @@ export function SettingsForm({
               return (
                 <div key={k} className={`set-row${wide ? " wide" : ""}${msg ? " bad" : ""}`}>
                   <div className="set-txt">
-                    <b>{title}</b>
+                    <span className="set-title">
+                      <b>{title}</b>
+                      {(m.help ?? SETTING_HELP[k]) && <InfoTip label={title} help={(m.help ?? SETTING_HELP[k])!} />}
+                    </span>
                     {m.desc && <small>{m.desc}</small>}
                     {m["x-code"] && <span className="set-code">{m["x-code"]}</span>}
                   </div>

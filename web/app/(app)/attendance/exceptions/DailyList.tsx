@@ -26,6 +26,7 @@ export const CATS = {
   early: "Early Check Out",
   both: "Late Check In & Early Check Out",
   missed: "Missed Punch",
+  irregular: "Irregular Punch",
 } as const;
 export type Cat = keyof typeof CATS;
 const ORDER = Object.keys(CATS) as Cat[];
@@ -38,6 +39,8 @@ export function catOf(i: ListItem, outcome: string): Cat | null {
   if (outcome === "permission") return null;
   if (i.kind === "absent" || outcome === "present") return null; // marked present
   if (i.flags.includes("missed_punch")) return "missed";
+  // A flagged punch issue (more punches than breaks, a long break…) is listed to be followed up.
+  if (outcome === "flagged") return "irregular";
   const late = i.late_minutes > 0 || i.late_mark;
   const early = i.early_minutes > 0 || i.early_mark;
   return late && early ? "both" : late ? "late" : early ? "early" : null;

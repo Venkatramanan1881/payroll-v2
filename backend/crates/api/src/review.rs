@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const PERM: &str = "attendance.regularisation.approve";
-pub(crate) const OUTCOMES: [&str; 7] = ["present", "informed_leave", "uninformed_leave", "permission", "mark", "half_day", "accepted"];
+/// "flagged": a punch issue kept as calculated and listed as an irregular punch for follow-up.
+pub(crate) const OUTCOMES: [&str; 8] = ["present", "informed_leave", "uninformed_leave", "permission", "mark", "half_day", "accepted", "flagged"];
 const MAX_ITEMS: usize = 2000;
 
 /// The kind of exception the day `d` is, and so its tab in the daily review: absent (no punch; a lone check-out
@@ -31,11 +32,12 @@ pub(crate) const KIND: &str = concat!("CASE WHEN d.first_in IS NULL AND d.last_o
     WHEN d.flags && ", punch_flags_sql!(), " THEN 'punch'
     WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'late_early' ELSE 'punch' END");
 /// The outcome preselected for the day `d`. Late / early is a permission or a half day; days calculated before
-/// that suggested the mark.
-pub(crate) const SUGGESTED: &str = "replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') AND NOT 'missed_punch' = ANY (d.flags) THEN 'uninformed_leave'
+/// that suggested the mark. A punch issue is flagged, never accepted silently.
+pub(crate) const SUGGESTED: &str = concat!("replace(coalesce(d.detail->>'suggested', CASE WHEN d.first_in IS NULL AND d.status IN ('absent', 'absent_pending') AND NOT 'missed_punch' = ANY (d.flags) THEN 'uninformed_leave'
     WHEN (d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark) AND 'permission_suggested' = ANY (d.flags) THEN 'permission'
     WHEN d.late_minutes > 0 OR d.early_minutes > 0 OR d.late_mark OR d.early_mark THEN 'half_day'
-    WHEN d.status = 'half_day' OR ('missed_punch' = ANY (d.flags) AND d.status <> 'present') THEN 'half_day' ELSE 'accepted' END), 'mark', 'half_day')";
+    WHEN d.status = 'half_day' OR ('missed_punch' = ANY (d.flags) AND d.status <> 'present') THEN 'half_day'
+    WHEN d.flags && ", punch_flags_sql!(), " THEN 'flagged' ELSE 'accepted' END), 'mark', 'half_day')");
 
 const REVIEWED: &str =
     "EXISTS (SELECT 1 FROM app.day_reviews x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date AND x.superseded_at IS NULL)";

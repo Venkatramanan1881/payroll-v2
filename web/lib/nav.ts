@@ -94,6 +94,7 @@ export const NAV: NavSection[] = [
       { href: "/org/settings", label: "Employee settings", icon: "tune", perm: ["employee.view", "org.settings.edit"], hidden: true },
       { href: "/employees/imports", label: "Bulk import", icon: "upload_file", perm: ["employee.bulk_import"], hidden: true },
       { href: "/audit", label: "Audit log", icon: "history", perm: ["audit.view"], hidden: true },
+      { href: "/org/backups", label: "Data backups", icon: "cloud_download", perm: ["org.backup.download"], hidden: true },
       // Organisation: tiles on the Settings home.
       { href: "/org/branches", label: "Branches", icon: "store", perm: ["employee.view", "org.branch.manage"], hidden: true },
       { href: "/org/lists", label: "Employee types, categories & exit reasons", icon: "category", perm: ["employee.view", "org.lists.manage"], hidden: true },

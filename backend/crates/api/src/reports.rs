@@ -21,8 +21,19 @@ use uuid::Uuid;
 /// Above this many rows an export is built in the background (P3).
 const SYNC_ROWS: usize = 2000;
 const LINK_SECONDS: u64 = 10 * 60;
-const KEEP_DAYS: i32 = 30;
+/// Export files are kept a day (in the EXPORT_BUCKET, whose lifecycle rule also deletes them); asking again for the
+/// same export within that day gets the saved file instead of a rebuild.
+const KEEP_DAYS: i32 = 1;
 const STALE_MINUTES: i32 = 10;
+/// One export is built at a time, so a few large ones together can't run the server out of memory. A request that
+/// finds one running goes to the background queue instead of waiting (and holding a database connection).
+static BUILDING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// A report query running longer than this is stopped (screens and exports), so one can't tie up the database.
+pub(crate) const REPORT_TIMEOUT: &str = "SET LOCAL statement_timeout = '120s'";
+
+fn export_bucket() -> Option<String> {
+    std::env::var("EXPORT_BUCKET").ok().filter(|b| !b.trim().is_empty())
+}
 
 /// R10 grouping: (group_by value, job column, table, code column).
 const GROUPS: [(&str, &str, &str, &str); 4] = [
@@ -152,6 +163,7 @@ async fn employees_sheet(ctx: &mut Ctx, pairs: &[(String, String)]) -> ApiResult
 
 /// The report as rows, header first. Checks the report's own permission (P3: "+ the report's permission").
 async fn sheet(ctx: &mut Ctx, report: &str, pairs: &[(String, String)]) -> ApiResult<Vec<Vec<String>>> {
+    sqlx::query(REPORT_TIMEOUT).execute(&mut *ctx.tx).await?;
     match report {
         "r10" => {
             let d = r10_data(ctx, pairs).await?;
@@ -216,6 +228,16 @@ const REPORTS: [&str; 3] = ["r10", "r11", "employees"];
 // shortcut: export files sit on local disk under FILE_DIR like imports, until Cloud Storage is set up.
 async fn write_file(state: &AppState, org: Uuid, id: Uuid, rows: &[Vec<String>], csv: bool) -> ApiResult<String> {
     let bytes = if csv { csv_bytes(rows)? } else { xlsx(rows).map_err(|_| AppError::internal())? };
+    if let Some(bucket) = export_bucket() {
+        let name = format!("exports/{org}/{id}.{}", if csv { "csv" } else { "xlsx" });
+        let kind = if csv { "text/csv; charset=utf-8" } else { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+        let stored = async { crate::backups::Gcs::connect(bucket).await?.put_new(&name, bytes, kind).await }.await;
+        stored.map_err(|e| {
+            tracing::error!(error = %e, "export upload failed");
+            AppError::internal()
+        })?;
+        return Ok(format!("gs:{name}"));
+    }
     let file_ref = format!("{org}/exports/{}/{id}.{}", chrono::Utc::now().format("%Y-%m"), if csv { "csv" } else { "xlsx" });
     let path = state.files_dir.join(&file_ref);
     tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(|_| AppError::internal())?;
@@ -245,7 +267,7 @@ async fn mark_ready(tx: &mut crate::employees::Tx, id: Uuid, file_ref: &str) -> 
 }
 
 async fn export_doc(state: &AppState, ctx: &mut Ctx, id: Uuid) -> ApiResult<Value> {
-    let row = sqlx::query("SELECT state::text AS state, expires_at, error FROM app.export_jobs WHERE id = $1 AND requested_by = $2")
+    let row = sqlx::query("SELECT state::text AS state, expires_at, completed_at, error FROM app.export_jobs WHERE id = $1 AND requested_by = $2")
         .bind(id)
         .bind(ctx.user_id)
         .fetch_optional(&mut *ctx.tx)
@@ -253,7 +275,7 @@ async fn export_doc(state: &AppState, ctx: &mut Ctx, id: Uuid) -> ApiResult<Valu
         .ok_or_else(AppError::not_found)?;
     let st: String = row.get("state");
     let url = (st == "ready").then(|| format!("/v1/files/exports/{}", step_token(state, id, ctx.org_id, "export", LINK_SECONDS)));
-    Ok(json!({ "export_id": id, "state": st, "download_url": url, "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"), "error": row.get::<Option<String>, _>("error") }))
+    Ok(json!({ "export_id": id, "state": st, "download_url": url, "expires_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at"), "completed_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("completed_at"), "error": row.get::<Option<String>, _>("error") }))
 }
 
 /// P3. Up to 2,000 rows: built now, 200 with a link. Larger: 202, built in the background (J6).
@@ -274,13 +296,55 @@ pub async fn create_export(State(state): State<AppState>, mut ctx: Ctx, headers:
         Some(_) => return Err(AppError::validation(vec![FieldError::new("format", "invalid_value", "xlsx or csv")]).into()),
     };
     let pairs = pairs_of(&req.parameters)?;
-    let rows = sheet(&mut ctx, &req.report_code, &pairs).await?;
     // The background job reads the format back from the stored parameters.
     let mut stored = req.parameters.clone();
     if csv {
         stored.insert("format".into(), json!("csv"));
     }
+    // The same export by the same person (their scope decides the rows) within the day: hand back the saved file,
+    // or the one still being built.
+    let prev: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM app.export_jobs WHERE requested_by = $1 AND report_code = $2 AND parameters = $3
+           AND ((state = 'ready' AND expires_at > now()) OR (state IN ('queued', 'running') AND created_at > now() - interval '10 minutes'))
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(ctx.user_id)
+    .bind(&req.report_code)
+    .bind(Value::Object(stored.clone()))
+    .fetch_optional(&mut *ctx.tx)
+    .await?;
+    if let Some(prev) = prev {
+        ctx.audit("report.export", "export", prev, None, Some(json!({ "report_code": req.report_code, "parameters": stored, "reused": true })), None).await?;
+        let mut body = export_doc(&state, &mut ctx, prev).await?;
+        body["reused"] = json!(true);
+        ctx.idempotency_finish(&headers, 200, &body).await?;
+        ctx.commit().await?;
+        return Ok((StatusCode::OK, Json(body)).into_response());
+    }
     let id = Uuid::new_v4();
+    // Another export is being built: queue this one; the background task waits its turn.
+    let Ok(permit) = BUILDING.try_acquire() else {
+        sqlx::query("INSERT INTO app.export_jobs (id, org_id, requested_by, report_code, parameters) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(ctx.org_id)
+            .bind(ctx.user_id)
+            .bind(&req.report_code)
+            .bind(Value::Object(stored.clone()))
+            .execute(&mut *ctx.tx)
+            .await?;
+        ctx.audit("report.export", "export", id, None, Some(json!({ "report_code": req.report_code, "parameters": stored, "queued": true })), None).await?;
+        let body = export_doc(&state, &mut ctx, id).await?;
+        ctx.idempotency_finish(&headers, 202, &body).await?;
+        let org = ctx.org_id;
+        ctx.commit().await?;
+        tokio::spawn(async move {
+            if let Err(e) = process_export(&state, org, id).await {
+                tracing::error!(export = %id, error = ?e.0, "export failed to run");
+            }
+        });
+        return Ok((StatusCode::ACCEPTED, Json(body)).into_response());
+    };
+    let rows = sheet(&mut ctx, &req.report_code, &pairs).await?;
     sqlx::query("INSERT INTO app.export_jobs (id, org_id, requested_by, report_code, parameters) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
         .bind(ctx.org_id)
@@ -303,6 +367,7 @@ pub async fn create_export(State(state): State<AppState>, mut ctx: Ctx, headers:
     ctx.idempotency_finish(&headers, status.as_u16(), &body).await?;
     let org = ctx.org_id;
     ctx.commit().await?;
+    drop(permit);
     if background {
         // shortcut: built in this server process; Cloud Tasks should call J6 once it is set up.
         tokio::spawn(async move {
@@ -333,7 +398,18 @@ pub async fn export_file(State(state): State<AppState>, Path(token): Path<String
         .ok_or_else(gone)?;
     tx.commit().await?;
     let file_ref: String = row.get("file_ref");
-    let bytes = tokio::fs::read(state.files_dir.join(&file_ref)).await.map_err(|_| gone())?;
+    let bytes = match file_ref.strip_prefix("gs:") {
+        Some(name) => {
+            let bucket = export_bucket().ok_or_else(gone)?;
+            let got = async { crate::backups::Gcs::connect(bucket).await?.get(name).await }.await;
+            got.map_err(|e| {
+                tracing::warn!(error = %e, "export download failed");
+                AppError::new(502, "export_storage", "Export unavailable", "The file could not be fetched; try again shortly")
+            })?
+            .ok_or_else(gone)?
+        }
+        None => tokio::fs::read(state.files_dir.join(&file_ref)).await.map_err(|_| gone())?,
+    };
     let code: String = row.get("report_code");
     if file_ref.ends_with(".csv") {
         let head = [(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{code}.csv\""))];
@@ -344,6 +420,7 @@ pub async fn export_file(State(state): State<AppState>, Path(token): Path<String
 
 /// J6: build a queued export as the person who asked, with their permissions now. Safe to run twice.
 pub async fn process_export(state: &AppState, org: Uuid, id: Uuid) -> ApiResult<Value> {
+    let _turn = BUILDING.acquire().await.map_err(|_| AppError::internal())?;
     let mut tx = db::begin_tenant(&state.pool, org, None).await?;
     let claimed = sqlx::query(
         "UPDATE app.export_jobs SET state = 'running'

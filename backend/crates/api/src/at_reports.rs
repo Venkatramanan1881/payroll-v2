@@ -95,6 +95,7 @@ async fn scoped(ctx: &mut Ctx, p: &Params, select: &str, join: impl FnOnce(&mut 
         }
     }
     qb.push(format!(" {tail} LIMIT {MAX_ROWS}"));
+    sqlx::query(crate::reports::REPORT_TIMEOUT).execute(&mut *ctx.tx).await?;
     Ok(qb.build_query_scalar().fetch_all(&mut *ctx.tx).await?)
 }
 

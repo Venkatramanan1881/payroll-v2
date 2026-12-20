@@ -74,7 +74,8 @@ function Reports() {
     });
   }, [code, rep.data, listDay]);
 
-  // P3: small exports come back ready; larger ones are built in the background, so wait for them.
+  // P3: small exports come back ready (or the same export saved earlier today); larger or queued ones are built in
+  // the background, one at a time, so wait up to 5 minutes.
   const exportFile = async (format: "xlsx" | "csv") => {
     setExporting(true);
     setExportError(null);
@@ -82,7 +83,7 @@ function Reports() {
       let job = await api<{ export_id: string; state: string; download_url: string | null; error: string | null }>("/exports", {
         body: { report_code: code, format, parameters: Object.fromEntries(Object.entries(query).filter(([, v]) => v)) },
       });
-      for (let i = 0; !job.download_url && job.state !== "failed" && i < 60; i++) {
+      for (let i = 0; !job.download_url && job.state !== "failed" && i < 150; i++) {
         await new Promise((r) => setTimeout(r, 2000));
         job = await api(`/exports/${job.export_id}`);
       }

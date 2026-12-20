@@ -22,6 +22,10 @@ impl From<AppError> for ApiError {
 impl From<sqlx::Error> for ApiError {
     /// A constraint the API also checks up front can still fire under a race; name it properly.
     fn from(e: sqlx::Error) -> Self {
+        // statement_timeout (reports::REPORT_TIMEOUT): a report query ran too long and was stopped.
+        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("57014") {
+            return AppError::new(503, "report_too_slow", "Report took too long", "Choose a shorter date range or fewer branches and try again").into();
+        }
         let constraint = e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default();
         let taken = "Another current employee already has this value";
         let mapped = match constraint {

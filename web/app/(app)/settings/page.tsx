@@ -89,6 +89,7 @@ export default function SettingsHome() {
         can("access.role.assign") && { href: "/access/users", icon: "manage_accounts", label: "Users", about: "Who can sign in, and their roles", n: activeUsers },
         can("access.role.edit", "access.role.assign") && { href: "/access/roles", icon: "admin_panel_settings", label: "Roles & permissions", about: "What each role may do", n: active(roles.data) },
         can("audit.view") && { href: "/audit", icon: "manage_history", label: "Audit log", about: "Who changed what, and when" },
+        can("org.backup.download") && { href: "/org/backups", icon: "cloud_download", label: "Data backups", about: "Download a copy of your data, kept 14 days" },
       ],
     },
     {

@@ -53,9 +53,31 @@ Staging can be thrown away and rebuilt at any time:
 
 A free Supabase project pauses after about a week unused: restore it from the Supabase dashboard.
 
+## Daily backups in Cloud Storage
+
+Every night at 03:00 IST the scheduler job `payroll-backup` calls `/internal/jobs/backup` (api `backups.rs`). From
+one snapshot it writes to `gs://payroll-516415-backups` (staging: `gs://payroll-516415-backups-staging`):
+
+- `full/<date>.zip`: every table plus the migration history, in the same layout as `deploy/backup.py` (restore below).
+- `orgs/<org id>/<date>.zip`: one organisation's rows, without sign-in secrets, sessions, device tokens or request
+  keys. Its Org Admins download it from Settings → Data backups (permission `org.backup.download`, audited).
+
+The bucket deletes objects 14 days old (lifecycle rule; soft delete is off), so it holds the last 14 days. The app's
+service account can add and read objects but not replace or delete them: a second run on the same day keeps that
+day's files. To download a full copy: `gcloud storage cp gs://payroll-516415-backups/full/<date>.zip .`
+To run it now: `gcloud scheduler jobs run payroll-backup --project payroll-516415 --location asia-south1`
+(staging: POST `/internal/jobs/backup` on the staging API with the `STAGING_JOBS_TOKEN` bearer).
+
+## Report exports
+
+Export files go to `gs://payroll-516415-exports` (staging `-exports-staging`), deleted after a day by the bucket's
+lifecycle rule. The same export by the same person within that day gets the saved file back (no rebuild). One
+export is built at a time; others wait in the background queue. Report queries stop after 2 minutes
+(`statement_timeout`) with "Report took too long". Without EXPORT_BUCKET (local dev) files go to FILE_DIR.
+
 ## Restoring production from a backup
 
-`db-backup/prod-<date-time>/` holds one CSV per table and `manifest.json` with the migration version and the
+A full zip from the bucket, unzipped, or `db-backup/prod-<date-time>/` from `backup.py` holds one CSV per table and `manifest.json` with the migration version and the
 order to load the tables in. To restore into an empty database: run the migrations up to that version, then, in
 one transaction, disable the guard triggers (`reject_change`), `COPY ... FROM` each CSV in the manifest's order,
 and re-enable the triggers before committing.

@@ -9,7 +9,7 @@ shared = { path = "../shared" }
 payroll-core = { path = "../core" }
 db = { path = "../db" }
 axum.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 sqlx.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -30,6 +30,10 @@ calamine.workspace = true
 rust_xlsxwriter.workspace = true
 csv.workspace = true
 lettre.workspace = true
+# Daily backups: zip files of CSVs, streamed out of Postgres.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1"
+futures-util = "0.3"
 
 [dev-dependencies]
 tower.workspace = true

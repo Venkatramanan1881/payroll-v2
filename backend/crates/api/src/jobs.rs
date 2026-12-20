@@ -182,6 +182,17 @@ pub async fn nightly(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
     Ok(Json(r))
 }
 
+/// Daily backups to Cloud Storage (backups.rs). Scheduled after the nightly jobs.
+pub async fn backup(State(s): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    check_caller(&s, &headers)?;
+    let r = crate::backups::run(&s).await.map_err(|e| {
+        tracing::error!(error = %e, "backup failed");
+        AppError::internal()
+    })?;
+    tracing::info!(result = %r, "backup written");
+    Ok(Json(r))
+}
+
 /// Also run in dev (no scheduler runs locally; started from main.rs with the outbox poller). Every organisation:
 /// Once `nightly` is set, J-AT3 (regularisation sweep, then days of the last week recalculated, so "absent, day
 /// still open" becomes absent). Days are no longer finalised daily (J-AT1 retired: the daily review settles them).
@@ -372,7 +383,8 @@ pub async fn cleanup(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        for f in expired.iter().chain(&uploads) {
+        // Exports in Cloud Storage (gs:...) are deleted by the bucket's lifecycle rule.
+        for f in expired.iter().filter(|f| !f.starts_with("gs:")).chain(&uploads) {
             // Already gone (an earlier run) is fine.
             if tokio::fs::remove_file(s.files_dir.join(f)).await.is_ok() {
                 files += 1;

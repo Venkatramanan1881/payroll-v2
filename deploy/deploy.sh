@@ -41,11 +41,12 @@ tag_url() { gc run services describe "$1" --format=json | python -P -c "
 import json,sys; t=[x for x in json.load(sys.stdin)['status'].get('traffic',[]) if x.get('tag')==sys.argv[1]]; print(t[0]['url'] if t else '')" "$2"; }
 
 # Production: deploy with no traffic, check, then switch.
-release() { # service image check-path
+release() { # service image check-path [extra deploy flags...]
   local svc="$1" image="$2" path="$3" before tag url code
+  shift 3
   before="$(serving "$svc")"
   tag="c-$TAG"
-  gc run deploy "$svc" --image "$image" --no-traffic --tag "$tag" --quiet
+  gc run deploy "$svc" --image "$image" --no-traffic --tag "$tag" "$@" --quiet
   url="$(tag_url "$svc" "$tag")"
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url$path" || true)"
   if [ "$code" != 200 ]; then
@@ -64,13 +65,14 @@ if [ "$WHAT" = api ] || [ "$WHAT" = all ]; then
   echo "== Building API $IMG (about 11 minutes)"
   gcloud builds submit backend --project "$PROJECT" --region "$REGION" --tag "$IMG"
   if [ "$ENV" = prod ]; then
-    release "$API" "$IMG" /health/ready
+    # Daily backups (kept 14 days) and report exports (kept 1 day) go to these buckets; see deploy/README.md.
+    release "$API" "$IMG" /health/ready --update-env-vars BACKUP_BUCKET=payroll-516415-backups,EXPORT_BUCKET=payroll-516415-exports
   else
     # Staging: its own database and secrets; no email (no Firebase or mail settings), so it can never write to
     # anyone. Background jobs run in-process while an instance is up (no Cloud Scheduler jobs for staging).
     WEB_URL="$(url_of "$WEB")"; WEB_URL="${WEB_URL:-https://$WEB-30571728972.$REGION.run.app}"
     gc run deploy "$API" --image "$IMG" --allow-unauthenticated --max-instances 1 --timeout 3600 --memory 512Mi \
-      --cpu-boost --set-env-vars "RUST_LOG=info,APP_BASE_URL=$WEB_URL,OUTBOX_POLL_SECS=60" \
+      --cpu-boost --set-env-vars "RUST_LOG=info,APP_BASE_URL=$WEB_URL,OUTBOX_POLL_SECS=60,BACKUP_BUCKET=payroll-516415-backups-staging,EXPORT_BUCKET=payroll-516415-exports-staging" \
       --set-secrets "DATABASE_URL=STAGING_DATABASE_URL:latest,JWT_SECRET=STAGING_JWT_SECRET:latest,TOTP_ENCRYPTION_KEY=STAGING_TOTP_ENCRYPTION_KEY:latest,JOBS_TOKEN=STAGING_JOBS_TOKEN:latest" \
       --quiet
   fi

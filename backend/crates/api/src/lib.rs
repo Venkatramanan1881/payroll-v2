@@ -4,6 +4,7 @@ pub mod access;
 pub mod at_imports;
 pub mod at_reports;
 pub mod auth;
+pub mod backups;
 pub mod breaks;
 pub mod ctx;
 pub mod days;
@@ -140,6 +141,7 @@ pub fn router(state: AppState) -> Router {
         .route("/internal/jobs/recalculate", post(jobs::recalculate))
         .route("/internal/jobs/attendance-sweep", post(jobs::attendance_sweep))
         .route("/internal/jobs/nightly", post(jobs::nightly))
+        .route("/internal/jobs/backup", post(jobs::backup))
         .route("/internal/jobs/leave-credits", post(jobs::leave_credits))
         .route("/internal/jobs/punch-import", post(jobs::attendance_import))
         .route("/internal/jobs/attendance-reminders", post(jobs::attendance_reminders))
@@ -304,6 +306,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/attendance/me/notifications/read-all", post(notify::read_all))
         .route("/v1/attendance/me/notifications/{id}/read", post(notify::read))
         .route("/v1/org/branches", get(org::branches).post(org::branch_create))
+        .route("/v1/org/backups", get(backups::list))
+        .route("/v1/org/backups/{date}", get(backups::download))
         .route("/v1/org/branches/{id}", patch(org::branch_patch))
         .route("/v1/org/branches/{id}/deactivate", post(org::branch_deactivate))
         .route("/v1/org/branches/{id}/activate", post(org::branch_activate))

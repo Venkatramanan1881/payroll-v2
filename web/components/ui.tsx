@@ -8,6 +8,16 @@ import type { Help } from "@/lib/setting-help";
 import { locate } from "@/lib/nav";
 import { SegTabs } from "./SegTabs";
 
+/** Draws a pop-up (menu, calendar, filter) at the end of <body>. Position: fixed inside a frosted card (backdrop-filter)
+ * is measured from the card, not the window, so pop-ups placed from getBoundingClientRect landed in the wrong spot,
+ * scrolled the page and closed at once. Outside-click checks must test the pop-up's own ref as well. */
+export function Float({ children, near }: { children: ReactNode; near?: { current: Element | null } }) {
+  if (typeof document === "undefined") return null;
+  // Inside an open <dialog> (top layer) the pop-up must stay in the dialog, or it is drawn behind it.
+  const host = near?.current?.closest("dialog[open]") ?? document.body;
+  return createPortal(children, host);
+}
+
 export const Icon = ({ name, fill, size }: { name: string; fill?: boolean; size?: number }) => (
   <span className={`ms${fill ? " fill" : ""}`} style={size ? { fontSize: size } : undefined} aria-hidden>
     {name}
@@ -427,6 +437,7 @@ function Dropdown({
   const wrap = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
   const searchable = search ?? (options.length > 8 || !!onSearch);
   const items = useMemo(() => {
     const k = q.trim().toLowerCase();
@@ -453,7 +464,7 @@ function Dropdown({
 
   useEffect(() => {
     if (!open) return;
-    const down = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && close(false);
+    const down = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && !pop.current?.contains(e.target as Node) && close(false);
     // Any scroll outside the list moves the trigger: close rather than float in the wrong place.
     const scroll = (e: Event) => !list.current?.contains(e.target as Node) && close(false);
     document.addEventListener("mousedown", down);
@@ -519,7 +530,9 @@ function Dropdown({
         <Icon name="expand_more" />
       </button>
       {open && pos && (
+        <Float near={wrap}>
         <div
+          ref={pop}
           className={`dd-pop${pos.up ? " up" : ""}`}
           style={{ left: pos.left, top: pos.top, minWidth: pos.width }}
           onClick={(e) => e.preventDefault()}
@@ -565,6 +578,7 @@ function Dropdown({
             {!items.length && <li className="dd-none muted">No matches</li>}
           </ul>
         </div>
+        </Float>
       )}
     </div>
   );
@@ -781,6 +795,7 @@ function ColFilter({ values, picked, at, onApply, onClose }: { values: string[];
   });
   const left = Math.max(8, Math.min(at.left, window.innerWidth - 288));
   return (
+    <Float>
     <div ref={box} className="col-filter card" style={{ left, top: at.bottom + 4 }} onClick={(e) => e.stopPropagation()}>
       <div className="dd-search">
         <Icon name="search" />
@@ -806,6 +821,7 @@ function ColFilter({ values, picked, at, onApply, onClose }: { values: string[];
         </span>
       </div>
     </div>
+    </Float>
   );
 }
 

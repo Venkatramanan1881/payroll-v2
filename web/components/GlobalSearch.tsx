@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { useCan } from "@/lib/hooks";
+import { useAccess, useCanManage } from "@/lib/hooks";
 import { NAV } from "@/lib/nav";
 import { Icon } from "./ui";
 
@@ -12,7 +12,8 @@ type Emp = { id: string; employee_code: string; full_name: string };
 /** Top-bar search: the menu pages the user can open, and employees by name, code or mobile. Ctrl+K or / focuses it. */
 export function GlobalSearch() {
   const router = useRouter();
-  const can = useCan();
+  const can = useCanManage();
+  const isEmp = useAccess().user.kind === "employee";
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
@@ -56,7 +57,7 @@ export function GlobalSearch() {
   }, [term, people]);
 
   const pages: Hit[] = term
-    ? NAV.flatMap((s) => s.pages.filter((p) => (!p.perm || can(...p.perm)) && `${s.label} ${p.label}`.toLowerCase().includes(term)).map((p) => ({ href: p.href, label: p.label, sub: s.label, icon: p.icon }))).slice(0, 6)
+    ? NAV.flatMap((s) => s.pages.filter((p) => (p.self ? isEmp : p.perm ? can(...p.perm) : !isEmp || can("employee.view")) && `${s.label} ${p.label}`.toLowerCase().includes(term)).map((p) => ({ href: p.href, label: p.label, sub: s.label, icon: p.icon }))).slice(0, 6)
     : [];
   const hits = [...pages, ...(emps ?? [])];
 

@@ -6,7 +6,7 @@
  * onChange gets { target: { value } }, so `onChange={(e) => set(e.target.value)}` works unchanged.
  */
 import { CSSProperties, KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
-import { Icon } from "@/components/ui";
+import { Float, Icon } from "@/components/ui";
 
 type ValueEvent = { target: { value: string } };
 type Props = {
@@ -88,6 +88,7 @@ function Shell({
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; up: boolean }>();
   const place = () => {
     const r = wrap.current?.getBoundingClientRect();
@@ -102,8 +103,8 @@ function Shell({
   };
   useEffect(() => {
     if (!open) return;
-    const down = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
-    const scroll = (e: Event) => !(e.target instanceof Node && wrap.current?.contains(e.target)) && setOpen(false);
+    const down = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && !pop.current?.contains(e.target as Node) && setOpen(false);
+    const scroll = (e: Event) => !(e.target instanceof Node && (wrap.current?.contains(e.target) || pop.current?.contains(e.target))) && setOpen(false);
     document.addEventListener("mousedown", down);
     window.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", place);
@@ -169,9 +170,11 @@ function Shell({
       </button>
       {open && pos && (
         // mousedown kept off the field, so it keeps focus; clicks kept off the <label> the field may sit in.
-        <div className={`dd-pop dt-pop${pos.up ? " up" : ""}`} style={{ left: pos.left, top: pos.top }} onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.preventDefault()}>
+        <Float near={wrap}>
+        <div ref={pop} className={`dd-pop dt-pop${pos.up ? " up" : ""}`} style={{ left: pos.left, top: pos.top }} onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.preventDefault()}>
           {children}
         </div>
+        </Float>
       )}
     </div>
   );

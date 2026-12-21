@@ -266,7 +266,13 @@ fn held(doc: &Value) -> Vec<Grant> {
 
 /// Does this role and scope fit within the caller's own rights (fixed rule 4)?
 async fn within(ctx: &mut Ctx, g: &Grant) -> ApiResult<bool> {
-    let perms: Vec<String> = sqlx::query_scalar("SELECT permission_code FROM app.role_permissions WHERE role_id = $1")
+    // Self-service rights (those of the organisation's Employee role, e.g. apply for own leave) don't count: they
+    // reach only the person's own record, and an admin who isn't an employee doesn't hold them.
+    let perms: Vec<String> = sqlx::query_scalar(
+        "SELECT permission_code FROM app.role_permissions WHERE role_id = $1
+           AND permission_code NOT IN (SELECT rp.permission_code FROM app.role_permissions rp JOIN app.roles r ON r.id = rp.role_id
+                                       WHERE r.builtin_key = 'employee' AND r.org_id = app.current_org_id())",
+    )
         .bind(g.role_id)
         .fetch_all(&mut *ctx.tx)
         .await?;
@@ -274,8 +280,8 @@ async fn within(ctx: &mut Ctx, g: &Grant) -> ApiResult<bool> {
         return Ok(false);
     }
     let mine = ctx.scope("access.role.assign")?;
-    if mine.org || g.builtin_key.as_deref() == Some("manager") {
-        // shortcut: a Manager's reach is their reporting chain, not a scope; not limited for branch assigners yet.
+    if mine.org || (g.builtin_key.as_deref() == Some("manager") && g.scope_kind == "organisation") {
+        // shortcut: a Manager's own team is their reporting chain, not a scope; not limited for branch assigners yet.
         return Ok(true);
     }
     Ok(match g.scope_kind.as_str() {
@@ -309,7 +315,6 @@ async fn check_grants(ctx: &mut Ctx, items: Vec<GrantIn>, employee_user: bool) -
             errs.push(FieldError::new(f("role_id"), "invalid_value", "Role listed twice"));
         }
         let ok = match (builtin.as_deref(), g.scope_kind.as_str()) {
-            (Some("manager"), _) => g.branch_ids.is_empty() && g.department_ids.is_empty(),
             (_, "organisation") => g.branch_ids.is_empty() && g.department_ids.is_empty(),
             (_, "branches") => !g.branch_ids.is_empty() && g.department_ids.is_empty(),
             (_, "departments") => g.branch_ids.is_empty() && !g.department_ids.is_empty(),
@@ -326,7 +331,7 @@ async fn check_grants(ctx: &mut Ctx, items: Vec<GrantIn>, employee_user: bool) -
         }
         out.push(Grant {
             role_id: g.role_id,
-            scope_kind: if builtin.as_deref() == Some("manager") { organisation() } else { g.scope_kind },
+            scope_kind: g.scope_kind,
             branch_ids: g.branch_ids,
             department_ids: g.department_ids,
             builtin_key: builtin,

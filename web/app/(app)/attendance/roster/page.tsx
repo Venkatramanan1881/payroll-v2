@@ -1,6 +1,6 @@
 "use client";
 import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Card, ErrorBox, Field, Icon, Loading, Modal, PageHead, ReasonDialog, Select, Table, TabTools, useDraft, useRowFilters } from "@/components/ui";
+import { Button, Card, ErrorBox, Field, Icon, Loading, Modal, PageHead, ReasonDialog, Select, Table, TabTools, useDraft, useRowFilters, Float } from "@/components/ui";
 import { api } from "@/lib/api";
 import { today, useAction, useApi, useCan } from "@/lib/hooks";
 import { useBranches, useList, useShifts } from "@/lib/lookups";
@@ -592,6 +592,7 @@ function CellEditor({ at, title, day, count, value, shifts, weekday, onAssign, o
   const top = at.bottom + H + 8 < window.innerHeight ? at.bottom + 6 : Math.max(8, at.top - H - 6);
   const go = () => onAssign(pick === "off" ? { off: true } : pick ? { shift_id: pick } : null);
   return (
+    <Float>
     <div ref={ref} className="card xl-editor" style={{ left, top, width: W }} role="dialog" aria-label="Assign shift">
       <div className="xl-ed-head">
         <div>
@@ -637,6 +638,7 @@ function CellEditor({ at, title, day, count, value, shifts, weekday, onAssign, o
         </span>
       </div>
     </div>
+    </Float>
   );
 }
 
@@ -718,6 +720,7 @@ function EmpFilterMenu({ at, fields, onPick, onClose }: { at: DOMRect; fields: {
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
   }, [onClose]);
   return (
+    <Float>
     <div ref={box} className="col-filter card xl-fmenu" style={{ left: Math.max(8, at.left - 8), top: at.bottom + 4 }} role="menu">
       <span className="muted small">Filter by</span>
       {fields.map((f) => (
@@ -727,5 +730,6 @@ function EmpFilterMenu({ at, fields, onPick, onClose }: { at: DOMRect; fields: {
         </button>
       ))}
     </div>
+    </Float>
   );
 }

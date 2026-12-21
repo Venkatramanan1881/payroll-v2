@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, tokens } from "@/lib/api";
-import { useAccess, useApi, useCan } from "@/lib/hooks";
+import { useAccess, useApi, useCanManage } from "@/lib/hooks";
 import { locate, NAV, NavPage } from "@/lib/nav";
 import { setTheme as saveTheme } from "@/lib/theme";
 import { GlobalSearch } from "./GlobalSearch";
@@ -90,7 +90,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const access = useAccess();
-  const can = useCan();
+  const can = useCanManage();
   const [drawer, setDrawer] = useState(false);
   const here = locate(path);
   // Self-service ("My…") pages show for an employee; management pages by permission;

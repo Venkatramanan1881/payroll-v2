@@ -79,7 +79,7 @@ export const NAV: NavSection[] = [
     label: "Reports",
     icon: "bar_chart",
     pages: [
-      { href: "/attendance/reports", label: "Attendance reports", icon: "summarize", perm: ["attendance.day.view"] },
+      { href: "/attendance/reports", label: "Attendance reports", icon: "summarize", perm: ["report.r1", "report.r2", "report.r3", "report.r4", "report.r5"] },
     ],
   },
   // Shown at the bottom of the rail (components/Shell.tsx). Personal settings: no permission needed.

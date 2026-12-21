@@ -158,9 +158,10 @@ fn merge_grants(rows: Vec<GrantRow>) -> HashMap<String, Scope> {
     let mut grants: HashMap<String, Scope> = HashMap::new();
     for r in rows {
         let s = grants.entry(r.permission_code).or_default();
-        // Built-in Manager and Employee roles are limited by who they are, not by a scope setting.
+        // The Employee role is limited to the person's own record. The Manager role reaches their reporting team,
+        // or, given chosen departments or branches (a supervisor), the people in those.
         match (r.builtin_key.as_deref(), r.scope_kind.as_str()) {
-            (Some("manager"), _) => s.chain = true,
+            (Some("manager"), "organisation") => s.chain = true,
             (Some("employee"), _) => s.own = true,
             (_, "organisation") => s.org = true,
             (_, "branches") => s.branches.extend(r.branches),

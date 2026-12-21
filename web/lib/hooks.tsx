@@ -78,6 +78,8 @@ export type Access = {
   user: { id: string; name: string; kind: string; email: string | null };
   org: { name: string; short_code: string; includes_mobile_app: boolean; state: string };
   permissions: string[];
+  /** Permissions held beyond the user's own record (not only through the Employee role); drives the menus. */
+  manage_permissions?: string[];
   scope: { kind: string; branch_ids: string[]; department_ids: string[] };
   employee_id: string | null;
   /** The organisation's look, set by an admin; null until one is set. */
@@ -94,6 +96,12 @@ export function useAccess() {
 export function useCan() {
   const a = useContext(AccessContext);
   return (...codes: string[]) => !!a && codes.some((c) => a.permissions.includes(c));
+}
+
+/** Like useCan, but only for permissions held beyond the user's own record: what management menus need. */
+export function useCanManage() {
+  const a = useContext(AccessContext);
+  return (...codes: string[]) => !!a && codes.some((c) => (a.manage_permissions ?? a.permissions).includes(c));
 }
 
 /** Today as YYYY-MM-DD in the browser's zone. */

@@ -715,6 +715,15 @@ pub async fn me_access(mut ctx: Ctx) -> ApiResult<Json<Value>> {
     .await?;
     let mut permissions: Vec<&String> = ctx.grants().keys().collect();
     permissions.sort();
+    // Permissions that reach past the user's own record (any role but the built-in Employee one): the menus use
+    // these, so a plain employee is not shown management pages the server would refuse.
+    let mut manage: Vec<&String> = ctx
+        .grants()
+        .iter()
+        .filter(|(_, s)| s.org || s.chain || !s.branches.is_empty() || !s.departments.is_empty())
+        .map(|(k, _)| k)
+        .collect();
+    manage.sort();
     let scopes: Vec<_> = ctx.grants().values().collect();
     let mut branches: Vec<Uuid> = scopes.iter().flat_map(|s| s.branches.iter().copied()).collect();
     let mut departments: Vec<Uuid> = scopes.iter().flat_map(|s| s.departments.iter().copied()).collect();
@@ -739,6 +748,7 @@ pub async fn me_access(mut ctx: Ctx) -> ApiResult<Json<Value>> {
         "org": { "name": row.get::<String, _>("name"), "short_code": row.get::<String, _>("short_code"),
                  "includes_mobile_app": row.get::<bool, _>("includes_mobile_app"), "state": row.get::<String, _>("org_state") },
         "permissions": permissions,
+        "manage_permissions": manage,
         "scope": { "kind": kind, "branch_ids": branches, "department_ids": departments },
         "employee_id": ctx.employee_id,
         // The organisation's look, for everyone in it; null until an admin sets one.

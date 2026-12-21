@@ -23,18 +23,28 @@ function Grants({ value, onChange, roles, employeeUser }: { value: Grant[]; onCh
     .filter((r) => r.state === "active" && r.builtin_key !== "employee" && (employeeUser || r.builtin_key !== "manager"))
     .map((r) => ({ value: r.id, label: r.name }));
   const set = (i: number, g: Partial<Grant>) => onChange(value.map((x, j) => (j === i ? { ...x, ...g } : x)));
+  // Each role once: a row offers its own role plus those no other row has picked.
+  const free = (i: number) => options.filter((o) => o.value === value[i]?.role_id || !value.some((g, j) => j !== i && g.role_id === o.value));
+  const isManager = (id: string) => roles.find((r) => r.id === id)?.builtin_key === "manager";
+  const unused = options.filter((o) => !value.some((g) => g.role_id === o.value));
   const multi = (opts: Opt[], v: string[], f: (v: string[]) => void) => (
     <MultiSelect options={opts} value={v} onChange={f} placeholder="Choose…" />
   );
   return (
     <div className="stack">
+      <p className="muted" style={{ margin: 0 }}>
+        Most people need one role. Add a second only when they need different reach for different work, for example
+        HR Manager for one branch and Manager for their own team. A Manager given chosen departments is a supervisor:
+        they see and review everyone in those departments.
+      </p>
       {value.map((g, i) => (
         <div key={i} className="grid2" style={{ alignItems: "start", paddingBottom: 12, borderBottom: "1px solid var(--divider)" }}>
           <Field label="Role">
-            <Select value={g.role_id} onChange={(v) => set(i, { role_id: v })} options={options} placeholder="Choose a role" />
+            <Select value={g.role_id} onChange={(v) => set(i, { role_id: v })} options={free(i)} placeholder="Choose a role" />
           </Field>
           <Field label="Scope">
-            <Select value={g.scope_kind} onChange={(v) => set(i, { scope_kind: v, branch_ids: [], department_ids: [] })} options={SCOPES} />
+            <Select value={g.scope_kind} onChange={(v) => set(i, { scope_kind: v, branch_ids: [], department_ids: [] })}
+              options={isManager(g.role_id) ? [{ value: "organisation", label: "Their reporting team" }, ...SCOPES.slice(1)] : SCOPES} />
           </Field>
           {g.scope_kind === "branches" && <Field label="Branches">{multi(branches.options, g.branch_ids, (v) => set(i, { branch_ids: v }))}</Field>}
           {g.scope_kind === "departments" && <Field label="Departments">{multi(deps.options, g.department_ids, (v) => set(i, { department_ids: v }))}</Field>}
@@ -43,9 +53,13 @@ function Grants({ value, onChange, roles, employeeUser }: { value: Grant[]; onCh
           </div>
         </div>
       ))}
-      <div>
-        <Button icon="add" onClick={() => onChange([...value, { role_id: "", scope_kind: "organisation", branch_ids: [], department_ids: [] }])}>Add role</Button>
-      </div>
+      {unused.length > 0 && !value.some((g) => !g.role_id) && (
+        <div>
+          <Button icon="add" onClick={() => onChange([...value, { role_id: "", scope_kind: "organisation", branch_ids: [], department_ids: [] }])}>
+            {value.length ? "Add another role" : "Add role"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -67,8 +81,8 @@ export default function Users() {
   const act = useAction();
 
   const name = (opts: Opt[], id: string) => opts.find((o) => o.value === id)?.label ?? id.slice(0, 8);
-  const scope = (g: Grant) =>
-    g.scope_kind === "branches" ? g.branch_ids.map((b) => name(branches.options, b)).join(", ") : g.scope_kind === "departments" ? g.department_ids.map((d) => name(deps.options, d)).join(", ") : "organisation";
+  const scope = (g: Grant & { builtin_key?: string | null }) =>
+    g.scope_kind === "branches" ? g.branch_ids.map((b) => name(branches.options, b)).join(", ") : g.scope_kind === "departments" ? g.department_ids.map((d) => name(deps.options, d)).join(", ") : g.builtin_key === "manager" ? "reporting team" : "organisation";
   const done = (msg: string) => (r: unknown) => {
     if (!r) return;
     setInvite(false);
@@ -88,7 +102,7 @@ export default function Users() {
   return (
     <>
       <PageHead title="Users">
-        <Button kind="main" icon="person_add" onClick={() => { act.setError(null); setForm({ email: "", display_name: "" }); setGrants([]); setInvite(true); }}>
+        <Button kind="main" icon="person_add" onClick={() => { act.setError(null); setForm({ email: "", display_name: "" }); setGrants([{ role_id: "", scope_kind: "organisation", branch_ids: [], department_ids: [] }]); setInvite(true); }}>
           Invite admin
         </Button>
       </PageHead>

@@ -2,7 +2,7 @@
 
 Phase 3 artefact, companion to [DATA_MODEL.md](DATA_MODEL.md). Status: **Approved at Gate 3, 22 November 2026.**
 Written from the migrations in `backend/crates/db/migrations/` (0001–0007). If this page and a migration disagree, the migration is the source and this page is fixed.
-Note · 21 December 2026: `employee_job_versions` shows the shift columns added by 0012, 0014 and 0038. Attendance and leave tables are described in DATA_MODEL-attendance.md §7 and the migrations; a leave data dictionary is still to be written.
+Note · 21 December 2026: `employee_job_versions` shows the shift columns added by 0012, 0014 and 0038. Attendance and leave tables are described in DATA_MODEL-attendance.md §7 and the migrations; leave tables are in [DATA_DICTIONARY-leave.md](DATA_DICTIONARY-leave.md).
 
 ## How to read this
 

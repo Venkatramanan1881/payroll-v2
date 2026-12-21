@@ -131,4 +131,15 @@ Story → route coverage: `../api/API_CONTRACTS/package1-employee-master.md` §1
 | EM-01 | US-EM-02 | AC-EM-02.8 | BR-EM-01 | existing | — |
 | LM-06b | US-LV-01 | AC-LV-01.1–6 | BR-LV-01, 02 | migration 0038 (`encash_frequency`), `core/leave.rs` `encash_periods`, `api/leave.rs` | `core` unit test; staging check |
 | LM-R12 | US-LV-02 | AC-LV-02.1–4 | — | web leave types page | type-check only |
+| LM-R1, R10, LM-01, 05, 07–11, 19, 33 | US-LV-03 | AC-LV-03.1–6 | — | migration 0029, `api/leave.rs` types | — (written after build) |
+| LM-R2, LM-02, 03, 05 | US-LV-04 | AC-LV-04.1–7 | BR-LV-02 | `credit_employee`, J5 leave credits | `core` leave tests |
+| LM-R11, LM-04 | US-LV-05 | AC-LV-05.1–2 | — | `joiner_get/put`, Add employee pop-up | — |
+| LM-R3, LM-08–11, LM-07 | US-LV-06 | AC-LV-06.1–4 | — | `check_request`, `preview`, `create` | — |
+| LM-R5, LM-16–20 | US-LV-07 | AC-LV-07.1–2 | — | `plan_request` | `core` leave tests |
+| LM-R3, LM-13 | US-LV-08 | AC-LV-08.1–6 | BR-AT-15 | `decide`, nightly escalation | — |
+| LM-R4 | US-LV-09 | AC-LV-09.1–3 | — | `withdraw`, `cancel` | — |
+| LM-R4 | US-LV-10 | AC-LV-10.1–3 | — | `balances`, `ledger_list`, `adjust` | — |
+| LM-R7, LM-06, LM-33 | US-LV-11 | AC-LV-11.1–4 | BR-LV-02 | `year_end_employee` | `core` year-end tests |
+| RV, UL-01, UL-02 | US-LV-12 | AC-LV-12.1–2 | — | daily review, `days.rs` | — |
+| LV-01 | US-LV-13 | AC-LV-13.1 | — | `days.rs` punch_on_leave | — |
 

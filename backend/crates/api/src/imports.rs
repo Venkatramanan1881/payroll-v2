@@ -133,6 +133,27 @@ pub(crate) fn read_sheet(bytes: &[u8]) -> Result<Vec<Vec<String>>, AppError> {
     Ok(rows)
 }
 
+/// Every sheet of a workbook (a .csv is one sheet). Sheets that can't be read are left out; at least one must be.
+pub(crate) fn read_book(bytes: &[u8]) -> Result<Vec<Vec<Vec<String>>>, AppError> {
+    fn all<R: calamine::Reader<std::io::Cursor<Vec<u8>>>>(mut book: R) -> Vec<Vec<Vec<String>>> {
+        let names = book.sheet_names().to_vec();
+        names.iter().filter_map(|n| book.worksheet_range(n).ok()).map(|r| r.rows().map(|x| x.iter().map(cell_text).collect()).collect()).collect()
+    }
+    let sheets = if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        let book: Xls<_> = open_workbook_from_rs(std::io::Cursor::new(bytes.to_vec())).map_err(|_| unreadable("Not a readable .xls file"))?;
+        all(book)
+    } else if bytes.starts_with(b"PK") {
+        let book: Xlsx<_> = open_workbook_from_rs(std::io::Cursor::new(bytes.to_vec())).map_err(|_| unreadable("Not a readable .xlsx file"))?;
+        all(book)
+    } else {
+        return Ok(vec![read_sheet(bytes)?]);
+    };
+    if sheets.is_empty() {
+        return Err(unreadable("The workbook has no sheet that can be read").into());
+    }
+    Ok(sheets)
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Col {
     Std(&'static str),

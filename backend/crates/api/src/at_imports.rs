@@ -7,7 +7,7 @@ use crate::ctx::Ctx;
 use crate::{import_conflicts, punch_formats};
 use crate::employees::{allowed, em_settings, today, Access};
 use crate::error::{parse, ApiResult, Body};
-use crate::imports::{data_rows, read_sheet, too_large, unreadable, xlsx, xlsx_response, ERRORS_LINK_SECONDS, MAX_BYTES, MAX_ROWS, STALE_MINUTES};
+use crate::imports::{data_rows, read_book, read_sheet, too_large, unreadable, xlsx, xlsx_response, ERRORS_LINK_SECONDS, MAX_BYTES, MAX_ROWS, STALE_MINUTES};
 use crate::AppState;
 use axum::extract::{Multipart, Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -182,12 +182,14 @@ pub async fn punch_upload(State(state): State<AppState>, mut ctx: Ctx, headers: 
         return Err(too_large("The file is over 5 MB").into());
     }
     ctx.scope(PUNCH_IMPORT)?;
-    let rows = read_sheet(&bytes)?;
+    // Every sheet: some devices export one sheet per department.
+    let sheets = read_book(&bytes)?;
+    let rows = sheets[0].clone();
     let offset = local_offset(&mut ctx).await?;
     let branches: Vec<(String, String)> = sqlx::query_as("SELECT short_code, name FROM app.branches WHERE state = 'active'")
         .fetch_all(&mut *ctx.tx)
         .await?;
-    let (rows, mut source) = match punch_formats::detect(&rows, &offset, &branches)? {
+    let (rows, mut source) = match punch_formats::detect_book(&sheets, &offset, &branches)? {
         Some(d) => {
             tracing::info!(source = %d.source, "attendance file converted");
             (read_sheet(&d.csv)?, d.source)

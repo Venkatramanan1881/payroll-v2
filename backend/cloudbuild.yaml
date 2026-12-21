@@ -1,0 +1,16 @@
+# Builds the API image reusing cached layers (above all the libraries) from the registry.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        docker buildx create --name cached --driver docker-container --use >/dev/null &&
+        docker buildx build --progress plain \
+          --cache-from type=registry,ref=${_CACHE} \
+          --cache-to type=registry,ref=${_CACHE},mode=max,image-manifest=true,oci-mediatypes=true \
+          -t ${_IMAGE} --push .
+timeout: 1800s
+substitutions:
+  _IMAGE: ""
+  _CACHE: ""

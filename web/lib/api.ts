@@ -32,9 +32,11 @@ export const tokens = {
       return null;
     }
   },
-  set(t: Tokens | null) {
+  /** `renewed`: a silent token refresh, which is not the person being active. A sign-in starts the idle clock. */
+  set(t: Tokens | null, renewed = false) {
     if (!t) cache.clear(); // signed out: the next user must not see this user's data
     try {
+      if (t && !renewed) localStorage.setItem("payroll.active_at", String(Date.now()));
       if (t) localStorage.setItem(KEY, JSON.stringify(t));
       else localStorage.removeItem(KEY);
     } catch {}
@@ -88,7 +90,7 @@ async function refresh(): Promise<boolean> {
         tokens.set(null);
         return false;
       }
-      tokens.set(await r.json());
+      tokens.set(await r.json(), true);
       return true;
     })
     .catch(() => false)

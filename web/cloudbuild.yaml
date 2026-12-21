@@ -1,8 +1,17 @@
-# Builds the web image with the API's address baked in (see Dockerfile).
+# Builds the web image with the API's address baked in (see Dockerfile), reusing cached layers (npm ci) from the registry.
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ["build", "--build-arg", "API_URL=${_API_URL}", "-t", "${_IMAGE}", "."]
-images: ["${_IMAGE}"]
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        docker buildx create --name cached --driver docker-container --use >/dev/null &&
+        docker buildx build --progress plain --build-arg API_URL=${_API_URL} \
+          --cache-from type=registry,ref=${_CACHE} \
+          --cache-to type=registry,ref=${_CACHE},mode=max,image-manifest=true,oci-mediatypes=true \
+          -t ${_IMAGE} --push .
+timeout: 1800s
 substitutions:
   _API_URL: ""
   _IMAGE: ""
+  _CACHE: ""

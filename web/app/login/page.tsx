@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GlowDots } from "@/components/GlowDots";
 import { ThemeToggle } from "@/components/Shell";
 import { IconInput, StaffSignIn } from "@/components/StaffSignIn";
@@ -24,6 +24,9 @@ const POINTS = [
 // The vendor console has its own sign-in at /vendor/login.
 export default function Login() {
   const [method, setMethod] = useState<Method>("email");
+  // Sent here by the idle sign-out (lib/idle.ts).
+  const [idle, setIdle] = useState(false);
+  useEffect(() => setIdle(new URLSearchParams(location.search).has("idle")), []);
   return (
     <div className="auth signin">
       <GlowDots />
@@ -56,6 +59,7 @@ export default function Login() {
             <h1>Welcome back</h1>
             <p className="muted" style={{ margin: "6px 0 0", fontSize: 14 }}>{SUB[method]}</p>
           </div>
+          {idle && <div className="note" role="status">You were signed out after 15 minutes without activity. Sign in again to continue.</div>}
           <Tabs
             value={method}
             onChange={setMethod}

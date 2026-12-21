@@ -5,3 +5,4 @@ files/
 crates/api/files/
 .env
 *.env
+crates/api/examples/

@@ -6,6 +6,7 @@ import { Shell, signOut, ThemeToggle } from "@/components/Shell";
 import { Button, ErrorBox, Icon, Loading } from "@/components/ui";
 import { api, ApiError, tokens } from "@/lib/api";
 import { Access, AccessContext } from "@/lib/hooks";
+import { useIdleSignOut } from "@/lib/idle";
 import { applyOrgLook } from "@/lib/theme";
 import { ChangePin } from "./portal/ChangePin";
 
@@ -15,6 +16,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [access, setAccess] = useState<Access | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  useIdleSignOut();
   const load = useCallback(() => {
     setError(null);
     api<Access>("/me/access").then((a) => {

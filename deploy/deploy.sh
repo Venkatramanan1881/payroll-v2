@@ -60,10 +60,46 @@ release() { # service image check-path [extra deploy flags...]
   echo "  gcloud run services update-traffic $svc --to-revisions $before=100 --project $PROJECT --region $REGION"
 }
 
+# Starts a Cloud Build without waiting on it; prints the build id.
+submit() { gcloud builds submit "$@" --project "$PROJECT" --region "$REGION" --async --format='value(id)'; }
+
+# Waits for builds, asking every 15 seconds (asking every second gets rate-limited when two builds run at once).
+wait_builds() { # id...
+  local id st
+  for id in "$@"; do
+    while :; do
+      st="$(gc builds describe "$id" --format='value(status)' 2>/dev/null || echo UNKNOWN)"
+      case "$st" in
+        SUCCESS) echo "   build $id done ($(gc builds describe "$id" --format='value(timing.BUILD.endTime)' 2>/dev/null | cut -c12-19) UTC)"; break ;;
+        FAILURE|TIMEOUT|CANCELLED|INTERNAL_ERROR|EXPIRED)
+          echo "Build $id ended $st. Log: https://console.cloud.google.com/cloud-build/builds;region=$REGION/$id?project=$PROJECT" >&2
+          gc builds log "$id" 2>/dev/null | tail -30 >&2 || true
+          exit 1 ;;
+        *) sleep 15 ;;
+      esac
+    done
+  done
+}
+
+# Both images build at once with cached layers. (8-CPU build machines are not in the project's quota for this region.)
+API_IMG="$REPO/api:$TAG"
+WEB_IMG="$REPO/web:$TAG"; [ "$ENV" = staging ] && WEB_IMG="$REPO/web:staging-$TAG"
+BUILDS=()
 if [ "$WHAT" = api ] || [ "$WHAT" = all ]; then
-  IMG="$REPO/api:$TAG"
-  echo "== Building API $IMG (about 11 minutes)"
-  gcloud builds submit backend --project "$PROJECT" --region "$REGION" --tag "$IMG"
+  echo "== Building API $API_IMG"
+  BUILDS+=("$(submit backend --config backend/cloudbuild.yaml --substitutions "_IMAGE=$API_IMG,_CACHE=$REPO/api:buildcache")")
+fi
+if [ "$WHAT" = web ] || [ "$WHAT" = all ]; then
+  API_URL="$(url_of "$API")"
+  [ -n "$API_URL" ] || { echo "Deploy the $ENV API first: the web needs its address." >&2; exit 1; }
+  echo "== Building web $WEB_IMG for $API_URL"
+  BUILDS+=("$(submit web --config web/cloudbuild.yaml --substitutions "_API_URL=$API_URL,_IMAGE=$WEB_IMG,_CACHE=$REPO/web:buildcache")")
+fi
+for b in "${BUILDS[@]}"; do [ -n "$b" ] || { echo "A build could not be started." >&2; exit 1; }; done
+wait_builds "${BUILDS[@]}"
+
+if [ "$WHAT" = api ] || [ "$WHAT" = all ]; then
+  IMG="$API_IMG"
   if [ "$ENV" = prod ]; then
     # Daily backups (kept 14 days) and report exports (kept 1 day) go to these buckets; see deploy/README.md.
     release "$API" "$IMG" /health/ready --update-env-vars BACKUP_BUCKET=payroll-516415-backups,EXPORT_BUCKET=payroll-516415-exports
@@ -79,13 +115,7 @@ if [ "$WHAT" = api ] || [ "$WHAT" = all ]; then
 fi
 
 if [ "$WHAT" = web ] || [ "$WHAT" = all ]; then
-  API_URL="$(url_of "$API")"
-  [ -n "$API_URL" ] || { echo "Deploy the $ENV API first: the web needs its address." >&2; exit 1; }
-  IMG="$REPO/web:$TAG"
-  [ "$ENV" = staging ] && IMG="$REPO/web:staging-$TAG"
-  echo "== Building web $IMG for $API_URL (about 3 minutes)"
-  gcloud builds submit web --project "$PROJECT" --region "$REGION" --config web/cloudbuild.yaml \
-    --substitutions "_API_URL=$API_URL,_IMAGE=$IMG"
+  IMG="$WEB_IMG"
   if [ "$ENV" = prod ]; then
     release "$WEB" "$IMG" /login
   else

@@ -1,5 +1,6 @@
 # API Contracts — Package 2: Attendance (v1)
 
+Revision 2 · 21 December 2026: §7.1 daily review and §7.2 shop open and close added as built; J-AT1 retired (no daily finalisation, BRD v0.16 RV-R1); the day `state` is open or locked.
 Phase 4 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 4 on 24 November 2026** (APQ-01 to 06 and migration 0017 accepted as proposed).
 Inputs: AT-attendance stories (Gate 1), DOMAIN_MODEL-attendance / STATE_MACHINES-attendance / PERMISSION_MATRIX Package 2 (Gate 2), DATA_MODEL-attendance and migrations 0012–0016 (Gate 3), BRD v0.14, TSD v0.8.
 Owning service: the same single API service (Rust, Axum). Web and mobile use the same routes. Error codes: [ERROR_CATALOG.md](../ERROR_CATALOG.md) (Package 2 codes added there, marked *P2*).
@@ -64,7 +65,7 @@ Commands: `POST …/versions` (create draft, **Idem**), `PATCH …/versions/{vid
 
 ### 2.2 Day result
 ```json
-{ "employee_id": "uuid", "work_date": "2026-11-24", "version": 3, "state": "provisional|finalised|locked",
+{ "employee_id": "uuid", "work_date": "2026-11-24", "version": 3, "state": "open|locked",
   "pending_recalculation": false,
   "status": "present", "shift": {"id", "code", "name", "start": "09:00", "end": "18:00", "detected": false} | null,
   "first_in": "…", "last_out": "…", "net_minutes": 482, "net_minutes_rounded": 480,
@@ -197,6 +198,25 @@ A unit with no stored row is shown as `open`, `id: null`, `version: 0`. The firs
 | DY2 | `GET /employees/{id}/days/{date}` | `attendance.day.view` · employee-view | `?known_on=` → Day result with `explanation`, `punches`, `requests`, `versions: [{version, reason, calculated_at}]` | AC-AT-22.5 |
 | DY3 | `POST /employees/{id}/days/recalculate` | `attendance.day.correct` · employee-edit | `{from, to, reason}` → 202 `{queued}` | Manual retry; audited. Locked dates run as shadow |
 
+Built: the day result's `detail` also carries `punch_times` (`[{at: "HH:MM", dir: "in" \| "out" \| null}]`, after repeat punches merge), `permissions_left` and the suggested review outcome. A day `state` is `open` or `locked` (no `provisional` / `finalised`, BRD RV-R1).
+
+### 7.1 Daily review (built 9–21 December 2026)
+
+| # | Route | Permission · scope | Request → Response | Notes |
+|---|---|---|---|---|
+| RV1 | `GET /review` | `attendance.regularisation.approve` · employee-view per row | `?date=` (default yesterday) `&branch_id=&show=open\|all` → `{items: [{employee_id, employee: {full_name, code, branch, department}, work_date, kind: absent\|late_early\|punch, status, first_in, last_out, net_minutes, late_minutes, early_minutes, flags, punches, permissions_left, suggested, review: {outcome, note, leave_type_id, permission_from, permission_to} \| null}]}` | `kind` decides the tab: absent → Leave review, late_early → Late & early review, punch → Punch review (any flag in `punch_flags_sql!`) |
+| RV2 | `POST /review` | as RV1 | `{items: [{employee_id, work_date, outcome, note?, leave_type_id?, from?, to?}]}` (1–2,000) → `{saved, unchanged, failed: [{employee_id, work_date, code}], remaining}` | Outcomes: present, informed_leave (needs `leave_type_id` once leave types exist; becomes a one-day approved leave request), uninformed_leave, permission (`from`/`to` only here), mark, half_day, accepted, flagged. Replaces the current `day_reviews` row; days recalculated in the background. Failed: `date_locked`, `not_in_scope`, `leave_type_required` |
+
+### 7.2 Shop open and close (built 6 December 2026)
+
+| # | Route | Permission · scope | Request → Response | Notes |
+|---|---|---|---|---|
+| SH1 | `GET /shop` | `attendance.shop.manage` · the user's branches plus their own master branch | → `{items: [{id, name, short_code, state, log}]}` | |
+| SH2 | `POST /shop/{branch_id}/close` | as SH1 | no body → `{id, branch_id, kind, work_date, recalculated}` | The web asks for a 5-second press-and-hold first (SC-R3). The day of everyone still in (SC-02 exempt) is recalculated with the closing time as their check-out; app and web check-ins are refused · audit |
+| SH3 | `POST /shop/{branch_id}/open` | as SH1 | as SH2 | Check-ins allowed again · audit |
+
+Leave routes (`/v1/leave/*`: types, requests, balances, ledger, adjustments, joiner credit, credits run) are Package 3 and listed in TSD v0.10 §7.
+
 ## 8. Regularisation, corrections, waivers, outages
 
 | # | Route | Permission · scope | Request → Response | Errors | Notes |
@@ -260,7 +280,7 @@ All of RP1–RP6 also take `department_id`, `payroll_group_id` and `employee_id`
 
 | # | Route | When | Does |
 |---|---|---|---|
-| J-AT1 | `POST /internal/jobs/finalise {org_id}` | Hourly | Finalise branch-dates whose latest window end + 1 h has passed (§3.26) |
+| J-AT1 | (Retired 21 December 2026: no daily finalisation; the daily review settles exceptions) | — | — |
 | J-AT2 | `POST /internal/jobs/recalculate {org_id, employee_id, from, to, reason}` | From outbox events | Per (employee, date) lock; skip when the fingerprint is unchanged; shadow on locked dates. Max 50 tasks per second per organisation (TEC-03) |
 | J-AT3 | `POST /internal/jobs/attendance-sweep {org_id}` | Nightly | Requeue days whose inputs changed after their result; RG-07 escalations and auto-decisions; UA-01 absent-pending → UA-02 |
 | J-AT4 | `POST /internal/jobs/device-health` | Every 5 min | Online/offline from PC-10; one alert per offline spell |
@@ -315,4 +335,6 @@ Nothing else: export jobs, idempotency keys, outbox and audit from Package 1 are
 | US-AT-19 | P7 | | |
 | US-AT-20 | P1 (fence of allowed branches), engine | | |
 | US-AT-21 | PS1–PS8 | | |
-| US-AT-22 | DY1–DY3, J-AT1 | | |
+| US-AT-22 | DY1–DY3 | | |
+| US-AT-45 | RV1, RV2 | | |
+| US-AT-46 | SH1–SH3 | | |

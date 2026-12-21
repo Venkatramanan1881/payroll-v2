@@ -1,5 +1,6 @@
 # User Stories and Acceptance Criteria — Package 2: Attendance
 
+Revision 2 · 21 December 2026: US-AT-45 Daily review, US-AT-46 Shop open and close, US-AT-47 Setting help added as built; AC-AT-22.6 superseded (BRD v0.16).
 Phase 0 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 1 on 24 November 2026**, with proposed values ATQ-05–19 and the Issue Resolutions §3 items listed in OPEN_QUESTIONS accepted as proposed. [P] items below are now accepted.
 Sources: BRD v0.13 (C04, C05, C06, C07, C12, §13.1, §14), TSD v0.7, `../../Payroll-App-Issue-Resolutions-v0.2.md` (DEC-01–51, §3, §4, §5, §6, §7), ATQ-01–04.
 
@@ -17,7 +18,7 @@ Tags: **[C]** confirmed (BRD or a decision) · **[P]** proposed, needs approval 
 | Manager | Approves own team's regularisation, flagged punches, optional holidays, shift swaps | RG-05, DEC-18 |
 | Employee | Punches by app or web; sees own roster and attendance; raises regularisation, optional holiday and shift-swap requests | PC-R5, PC-R11, SH-R4 |
 | Device (eSSL) | Pushes punches with its own token | PC-R1, DEC-46 |
-| System jobs | Daily calculation, finalisation, reminders, offline alerts, period-end rules | §7, §3.26 |
+| System jobs | Daily calculation, reminders, offline alerts, period-end rules (daily finalisation retired 21 December 2026) | §7 |
 
 Not in this package: Payroll Officer (V2) and Supervisor (V3). Their V1 duties go to the HR Manager (ATQ-05, PC-11). Kiosk is removed (DEC-17). Work-from-home is V3 (DEC-14), so PC-09 and the WFH part of PC-17 are hidden. Overtime is not calculated, shown or exported in V1 (DEC-47).
 
@@ -247,7 +248,7 @@ Source: §7 (ATT-09), BR-08, DM-02, DM-04, TEC-02, BR-EM-22, DEC-50.
 - **AC-AT-22.3** Given a recalculation, then a **new result version** is stored with its reason (new punch, approval, settings change, adjudication); the latest is current, older ones are kept for audit (DM-02) **[P]**.
 - **AC-AT-22.4** Given two recalculations of the same employee-date race, then a per-(employee, date) lock and an input version ensure an older result never overwrites a newer one (DM-04).
 - **AC-AT-22.5** Given each result, then it carries an explanation: punches used and excluded, shift, rules and their versions, approvals and adjustments (BR-08). The employee and HR can read it.
-- **AC-AT-22.6** Given branch-local time is past the latest shift window end for that date + 1 hour, then the finalisation job (hourly) finalises that branch-date; it runs per branch, not once a day for all (§3.26) **[P]**.
+- **AC-AT-22.6** *(Superseded 21 December 2026 by US-AT-45: there is no daily finalisation; days stay open until the monthly lock.)*
 
 ### US-AT-23 Recalculate when inputs change [C]
 As the **system**, I want affected days recalculated whenever an input changes, so that results are never stale.
@@ -436,3 +437,34 @@ Source: DB-R3, DB-R5, DB-R7, TEC-04.
 
 - **AC-AT-44.1** HR and Org Admin: today's present, absent, late and on leave by branch; missed punches; pending approvals; devices offline. Manager: team today and pending approvals. Employee: US-AT-41.
 - **AC-AT-44.2** Figures refresh every 15 minutes, with a reload button (TEC-04), and respect scope.
+
+---
+
+## H. Added as built (21 December 2026, BRD v0.16)
+
+### US-AT-45 Daily review of exceptions [C]
+As a **reviewer** (reporting manager by default, RV-01; HR sees all), I want to see yesterday's exceptions only and settle each with one choice, so that every unusual day is dealt with once and normal days need no look.
+Source: RV-R1–R9, PR-07, BK-06, UL-01–02.
+
+- **AC-AT-45.1** Given a date (default yesterday), when I open Daily review, then I see three tabs with counts — Leave review (absent days), Late & early review, Punch review — and the page opens on the first tab that has rows.
+- **AC-AT-45.2** Given Punch review, then rows are grouped: missed punches; more punches than breaks and long breaks; shift not found; punches to check; short hours and unpaid minutes. Each row shows its punches with times and directions.
+- **AC-AT-45.3** Given a row, then one outcome is preselected: absent → uninformed leave; late or early → permission when one is left and it fits, else half day; missed punch → half day; any other punch issue → **Flag**. "Accept as is" is not offered for punch issues.
+- **AC-AT-45.4** Given a section, then buttons set every row at once (for example All flag, All half day, All present).
+- **AC-AT-45.5** When I submit, then every row's outcome is saved and the day is recalculated with it; when no rows remain, the page moves to Daily attendance.
+- **AC-AT-45.6** Given a day reviewed as Flag, then its hours stay as calculated, nothing is excused, and the daily attendance list shows it under Irregular Punch.
+- **AC-AT-45.7** Given two punches in the same direction within the repeat-punch window (PR-02), then they are one punch and the day is not listed for that reason.
+- **AC-AT-45.8** Given a shift that allows one break, when an employee punches six times, then the day is listed under "more punches than breaks" (PR-07).
+
+### US-AT-46 Shop open and close [C]
+As a **store manager**, I want to close my branch for the day, so that staff still checked in are checked out and nobody checks in after closing.
+Source: SC-R1–R4, SC-01–02.
+
+- **AC-AT-46.1** When I press Shop closed, then a confirmation needs a press-and-hold of more than 5 seconds; there is no one-click close.
+- **AC-AT-46.2** Given the shop is closed, then everyone still in (except exempt designations) is checked out at the closing time, app and web check-ins are refused, and device punches are kept but flagged.
+- **AC-AT-46.3** When I press Shop opened, or the next day starts, then check-ins are allowed again.
+
+### US-AT-47 Help on every setting [C]
+As **HR**, I want each setting explained where I change it, so that I set it right without a manual.
+Source: BRD G11.
+
+- **AC-AT-47.1** Given any attendance policy setting, organisation setting or leave-type field, then an ⓘ beside its name opens what it does in plain English and an example; Escape or a click outside closes it.

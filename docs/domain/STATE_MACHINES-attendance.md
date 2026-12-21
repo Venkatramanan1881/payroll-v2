@@ -1,6 +1,7 @@
 # State Machines — Package 2: Attendance
 
 Phase 2 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 2 on 24 November 2026.**
+Revision 2 · 21 December 2026: SM-AT-8 changed (no daily finalisation, BRD v0.16 RV-R1); new SM-AT-12 Daily review and SM-AT-13 Shop open and close, as built.
 Model: `DOMAIN_MODEL-attendance.md`. Package 1 machines (SM-1 to SM-7) in `STATE_MACHINES.md` are unchanged. Roles and permission codes: `PERMISSION_MATRIX.md` (Package 2 section).
 
 Common to all machines (same as Package 1):
@@ -100,15 +101,16 @@ States: **Pending → Approved / Rejected / Withdrawn**. Only when SH-12 is on.
 
 ## SM-AT-8 Day result
 
-States: **Provisional → Finalised → Locked**, with **Finalised → Provisional** when an input changes before lock.
+Revised 21 December 2026: there is no daily finalisation (BRD RV-R1). The hourly Finaliser (J-AT1) is retired.
+
+States: **Open → Locked**. While Open, a day is recalculated whenever an input changes; its exceptions go to the daily review (SM-AT-12).
 
 | Transition | Actor | Preconditions | Effect |
 |---|---|---|---|
-| calculate → Provisional | System | Date within employment (BR-EM-22) | New version |
-| Provisional → Finalised | System (hourly Finaliser) | Branch-local time past latest window end + 1 h (§3.26) and no open review, request or missed-punch flag | — |
-| Finalised → Provisional | System | An input changed (late punch, decision, settings) | New version |
-| → Locked | System | Its lock unit leaves Open | Further changes → Adjustments (shadow) |
-| Locked → Provisional / Finalised | System | Its lock unit steps back to Open | Recalculated |
+| calculate → Open | System | Date within employment (BR-EM-22) | New version, unless the input fingerprint (inputs plus engine number) is unchanged |
+| Open → Open | System | An input changed (punch, approval, review outcome, settings, a rule change that bumps the engine number) | New version |
+| → Locked | System | Its lock unit leaves Open (monthly lock, not built yet) | Further changes → Adjustments (shadow) |
+| Locked → Open | System | Its lock unit steps back to Open | Recalculated |
 
 ## SM-AT-9 Lock unit (period × branch)
 
@@ -130,3 +132,28 @@ Same as Package 1 SM-7 (bulk import): **Received → Processing → Completed** 
 ## SM-AT-11 Waiver
 
 States: **Active → Withdrawn**. Both transitions by HR Manager (`attendance.waiver.manage`); each recalculates the affected days.
+
+## SM-AT-12 Daily review (per employee and date)
+
+States: **Not an exception → Yet to review → Reviewed**, with **Reviewed → Reviewed** when the outcome is changed.
+
+| Transition | Actor | Preconditions | Effect |
+|---|---|---|---|
+| calculate → Yet to review | System | The day is absent, late or early, or carries a punch flag (punch_flags_sql!) — repeat punches and automatic permissions are not exceptions | Listed in its tab (Leave, Late & early, Punch review) with a suggested outcome |
+| calculate → Not an exception | System | None of the above | Not listed |
+| Yet to review → Reviewed | Reviewer in scope with `attendance.regularisation.approve` (RV-01; HR sees all) | Outcome is one the row offers | `day_reviews` row saved; the day is recalculated with the outcome (present, informed or uninformed leave, permission, mark, half day; flagged and accepted keep the calculation) |
+| Reviewed → Reviewed | Reviewer | — | New outcome replaces the old; logged |
+| Reviewed, inputs change | System | Day recalculated | The saved outcome stays; the new suggestion is shown beside it |
+| → Locked | System | Monthly lock | No further review |
+
+Outcomes: present, informed_leave, uninformed_leave, permission, mark, half_day, flagged (punch issues: keep the calculation, list as Irregular Punch), accepted (kept for reviews saved before 21 December 2026; no longer offered for punch issues).
+
+## SM-AT-13 Shop open and close (per branch and date)
+
+States: **Open → Closed → Open**.
+
+| Transition | Actor | Preconditions | Effect |
+|---|---|---|---|
+| Open → Closed | User with `attendance.shop.manage` for the branch | Press-and-hold confirmation of more than 5 seconds | The days of everyone still in are recalculated with the close time as their check-out (SC-02 designations exempt); app and web check-ins refused; device punches kept and flagged `after_shop_closed` |
+| Closed → Open | Same | — | Check-ins allowed again |
+| Closed → Open (next day) | System | New date | — |

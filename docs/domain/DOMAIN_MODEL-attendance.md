@@ -1,5 +1,6 @@
 # Domain Model — Package 2: Attendance
 
+Revision 2 · 21 December 2026: Finaliser retired; DailyReview and ShopClose services added as built (BRD v0.16).
 Phase 1 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 2 on 24 November 2026**, with DQ-08 and DQ-AT-01–07 accepted as proposed.
 Inputs: stories US-AT-01–44 and rules BR-AT-01–23 approved at Gate 1 (`../product/`), BRD v0.14, TSD v0.8, DEC-01–51, Issue Resolutions v0.2 §3, §4, §6, §7. Package 1 model: `DOMAIN_MODEL.md` (unchanged). This models business concepts, not tables; tables come in Phase 3.
 
@@ -183,7 +184,9 @@ PayrollGroup 1──* AttendancePeriod 1──* LockUnit (one per branch);  Empl
 | PolicySetResolver | The policy-set version in force for an employee on a date and its source (BR-AT-21). | Replaces the Package 1 stub |
 | DayCalculator | The §7 steps as one pure function: inputs (schedule, punches after adjudication, manual punches, overrides, approved requests, waivers, overlays slot, policy version) → DayResultVersion values and explanation. | The core; worked examples E1–E19 and W1–W11 are its tests |
 | RecalculationQueue | Turns change events into (employee, date range) tasks via the outbox; per employee-date lock; skip if the input fingerprint is unchanged; nightly sweep; TEC-03 rate limits. | |
-| Finaliser | Hourly: finalises (branch, date) once branch-local time passes the latest window end + 1 hour (§3.26). | Job J-AT1 |
+| Finaliser | Retired 21 December 2026 (BRD v0.16 RV-R1): days are not finalised daily. | — |
+| DailyReview | Lists each day's exceptions (absent, late or early, punch flags) with a suggested outcome, saves the reviewer's outcome (`day_reviews`) and recalculates the day with it (SM-AT-12). | `/v1/attendance/review` |
+| ShopClose | Shop opened / closed per branch: checks out everyone still in, blocks app and web check-ins (SM-AT-13). | `/v1/attendance/shop` |
 | PeriodEndCalculator | Counters, penalties (BR-AT-13), recovery order, excess absence, absconding suggestion (flag only, DEC-37). | Pure |
 | ShadowRecalculator | For a change touching a locked date: recalculates the locked period in memory, compares with the stored result, posts the difference as Adjustments (§3.17). | |
 | PeriodLockQuery | Is this employee-date locked? (BR-AT-17) | Replaces the Package 1 stub |

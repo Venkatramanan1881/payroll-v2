@@ -105,7 +105,7 @@ Given while reviewing the draft attendance lifecycles, before Package 2 Phase 0.
 | §3.12 | Presence around a holiday (HD-03) list | US-AT-09 |
 | §3.23 | Maker-checker states for settings | US-AT-21 |
 | §3.25 | Keep every result version | US-AT-22 |
-| §3.26 | Hourly finalisation per branch-local date | US-AT-22 |
+| §3.26 | Hourly finalisation per branch-local date (retired 21 December 2026: no daily finalisation, BRD v0.16 RV-R1) | US-AT-22 |
 
 **Still open [Q]**
 

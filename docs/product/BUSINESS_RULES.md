@@ -1,6 +1,7 @@
 # Business Rules Catalogue
 
 Phase 0 artefact (SKILL.md §4). Revision 2 · 22 November 2026 · Status: **Package 1 approved at Gate 1 on 22 November 2026.** [P] rules in Package 1 are accepted as proposed.
+Revision 4 · 21 December 2026: BR-AT-24–29 added (daily review, punch cases, shop close, engine number) as built and live.
 Revision 3 · 24 November 2026: Package 2 (Attendance) rules BR-AT-01–23 added, **approved at Gate 1 on 24 November 2026** ([P] accepted as proposed). Package 1 rules unchanged.
 Sources: BRD v0.10, TSD v0.4. The fixed rules BR-01 to BR-15 stay in BRD §12; this catalogue adds module rules and cites those where they apply.
 Tags: **[C]** confirmed from BRD v0.10 or a decision · **[P]** proposed, needs approval.
@@ -87,4 +88,10 @@ Sources: BRD v0.13, `../Payroll-App-Issue-Resolutions-v0.2.md` (DEC-01–51). St
 | BR-AT-21 | Exactly one attendance policy set version is in force for an employee on a date; the most specific assignment wins (employee → employee type → category → department → branch → organisation default). | BR-05, EM-R3 | P (order) | API |
 | BR-AT-22 | An employee app punch is accepted only from the phone bound to that employee. HR can reset the binding. | DEC-20 | C / P (reset) | API |
 | BR-AT-23 | Every create, change, approval, rejection, adjudication, waiver, lock and step back is written to the audit log in the same transaction (BR-EM-17). | G9, SEC-10 | C | API + DB |
+| BR-AT-24 | No day is finalised daily. Exceptions are reviewed once in the daily review; only the monthly lock closes days. | RV-R1 (21 Dec 2026) | C | API |
+| BR-AT-25 | A day is an exception when it is absent, late or early, or carries a punch flag. Repeat punches within PR-02 and late or early minutes turned into a permission automatically are never exceptions. | RV-R2, RV-R8 | C | API |
+| BR-AT-26 | Punch issues other than a missed punch are suggested as Flag; "Accept as is" is not offered for them. A flagged day keeps its calculation and is listed as an Irregular Punch. | RV-R4, RV-R5 | C | API + web |
+| BR-AT-27 | More punches than 2 + 2 × allowed breaks (after repeat punches merge) is flagged as extra breaks. Break time over the allowance is always flagged, even when deducted. | PR-07, BK-06 | C | API (engine) |
+| BR-AT-28 | Shop closed needs a press-and-hold of more than 5 seconds every time; there is no one-click close. | SC-R3 | C | Web |
+| BR-AT-29 | A rule change that alters results bumps the engine number in the day's input fingerprint, so existing open days are rewritten on their next recalculation. | TSD 5.2 | C | API |
 

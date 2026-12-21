@@ -1,5 +1,6 @@
 # Data Model — Package 2: Attendance
 
+Revision 2 · 21 December 2026: migrations 0021–0037 listed in §7; the finalise index is no longer used.
 Phase 3 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 3 on 24 November 2026** (proposals DBQ-AT-01 to 04 accepted).
 Inputs: DOMAIN_MODEL-attendance.md, STATE_MACHINES-attendance.md, PERMISSION_MATRIX.md (approved at Gate 2), BUSINESS_RULES.md (BR-AT), BRD v0.14, TSD v0.8.
 Column-level definitions are the migrations `backend/crates/db/migrations/0012`–`0016`. This document explains them; if the two differ, the migrations are wrong. Package 1 conventions (`DATA_MODEL.md` §2–§3, §7, §9) all still apply: `app` schema, RLS policy `tenant_isolation` on every client table, composite `(org_id, id)` foreign keys, `app_api` owns nothing, insert-only history, column-level UPDATE grants, `row_version` for optimistic locking.
@@ -124,7 +125,7 @@ Dates are in the master branch's time zone on that date (DEC-50); timestamps are
 | Flagged punches queue | partial `(org_id, punched_at) WHERE flags <> '{}'`; `punch_reviews (org_id, punched_at) WHERE pending` |
 | Current day result | partial unique `(employee_id, work_date) WHERE is_current` |
 | Branch-day dashboard, registers | `day_results (org_id, work_date, branch_id) WHERE is_current` |
-| Days to finalise (hourly job) | `day_results (org_id, work_date) WHERE is_current AND finalised_at IS NULL` |
+| Days to finalise (hourly job; retired 21 December 2026, index kept) | `day_results (org_id, work_date) WHERE is_current AND finalised_at IS NULL` |
 | Lock check for a date | `lock_units (org_id, branch_id) WHERE state <> 'open'` + `attendance_periods (org_id, payroll_group_id, lower(period))` |
 | Pending regularisations | partial `(org_id, state, created_at) WHERE pending/escalated` |
 
@@ -140,7 +141,22 @@ Dates are in the master branch's time zone on that date (DEC-50); timestamps are
 | 0015 | attendance_periods | Regularisation and decisions, day overrides, period settings, periods, lock units and transitions, period results, adjustments, notifications |
 | 0016 | attendance_seed | Permissions, built-in role defaults, default policy set (trigger + backfill) |
 
-Each has a `.down.sql` (development databases only; 0016 down deletes policy sets and attendance permissions).
+| 0021 | shift_day_break | A shift's own full-day break (kind, minutes, window) |
+| 0022–0023 | break_template_edit, break_template_branches | Unused break templates editable; templates per branch |
+| 0024 | exception_decisions | Per-day approve / reject of flagged days (superseded by 0026, kept) |
+| 0025 | shop_open_close | `shop_events`: Shop opened / Shop closed per branch; permission `attendance.shop.manage` |
+| 0026 | daily_review | `day_reviews`: one current outcome per employee and date (`superseded_at` NULL), replaces daily finalising |
+| 0027 | permission_window | A permission entered on someone's behalf carries the time it covers |
+| 0028 | import_source | What an upload was read as (punch log, daily report, monthly grid, device Total Punches Report, template) |
+| 0029–0031 | leave, review_leave, leave_period_lapse | Leave types, ledger, requests and days, decisions, joiner choices; informed leave from the review names its leave type; period credits that lapse |
+| 0032 | review_present | Review outcome `present` |
+| 0033 | org_appearance | Light or dark and colour theme per organisation |
+| 0034 | designation_department | A designation can belong to one department |
+| 0035 | vendor_org_activity | `app.org_activity()` for the vendor dashboard (counts only) |
+| 0036 | org_backups | Permission `org.backup.download` |
+| 0037 | review_flagged | Review outcome `flagged` |
+
+Each has a `.down.sql` (development databases only; 0016 down deletes policy sets and attendance permissions). `.gitattributes` pins migration line endings so checksums match the live database.
 
 ## 8. Database review (SKILL.md Phase 3 checklist)
 

@@ -44,7 +44,12 @@ Phase 1 artefact (SKILL.md §4). These terms are used the same way in the docume
 | **Shift window** | The hours before shift start and after shift end in which punches belong to that shift. | Flexible band |
 | **Policy set** | A named bundle of every attendance setting, versioned by date, assigned to groups or employees. | Payroll group |
 | **Day result** | The calculated outcome of one employee-date; every recalculation adds a version. | Punch |
-| **Finalised day** | A day past its window with nothing open on it. | Locked day |
+| **Finalised day** | Retired 21 December 2026: days are not finalised daily. A day stays open until the monthly lock. | Locked day |
+| **Daily review** | The once-a-day check of exceptions (absent, late or early, punch issues), with an outcome chosen per row. Replaces daily finalisation. | Finalised day |
+| **Punch case** | One kind of punch issue listed in Punch review: missed punch, extra breaks, long break, shift not found, punch to check, short hours. | Flag |
+| **Repeat punch** | A second punch in the same direction within the organisation's repeat-punch window (PR-02); merged into one punch, never reviewed. | Punch case |
+| **Flag (review outcome)** | Keeps the day as calculated, excuses nothing, and lists it as an Irregular Punch for follow-up. | Accept as is |
+| **Irregular Punch** | The daily attendance list's heading for days reviewed as Flag. | Flag |
 | **Lock unit** | One attendance period × one branch (for one payroll group). The thing that gets locked. | Attendance period |
 | **Adjustment** | The difference from a correction to a locked date, posted to the next open period, tagged with the original date. | Editing a locked period |
 | **Shadow recalculation** | Recalculating a locked period in memory to find the difference for an adjustment. | Unlocking |

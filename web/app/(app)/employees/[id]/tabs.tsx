@@ -521,10 +521,21 @@ export function AttendanceTab({ e, reload }: P) {
   const resolved = useApi<any>(can("attendance.day.view") ? `/attendance/employees/${e.id}/policy-set` : null);
   const sh = useAction();
   const ps = useAction();
-  const [s, setS] = useState({ effective_from: today(), default_shift_id: "", allowed_shift_ids: [] as string[], reason: "" });
+  // Starts from today's mapping, so HR changes only what differs.
+  const job: any = (e as any).job ?? {};
+  const [s, setS] = useState({
+    effective_from: today(), default_shift_id: (job.default_shift_id ?? "") as string, allowed_shift_ids: (job.allowed_shift_ids ?? []) as string[],
+    weekday: ((job.weekday_shift_ids as (string | null)[] | null) ?? Array(7).fill(null)).map((x) => x ?? ""), reason: "Shift change",
+  });
+  const [byDay, setByDay] = useState<boolean>(!!job.weekday_shift_ids);
   const [p, setP] = useState({ effective_from: today(), policy_set_id: "", reason: "" });
   const saveShifts = () =>
-    sh.run(() => ok(api(`/attendance/employees/${e.id}/shifts`, { method: "PUT", body: { ...s, default_shift_id: s.default_shift_id || null }, version: e.version }))).then((r) => r && reload());
+    sh.run(() => ok(api(`/attendance/employees/${e.id}/shifts`, {
+      method: "PUT",
+      body: { effective_from: s.effective_from, reason: s.reason, default_shift_id: s.default_shift_id || null, allowed_shift_ids: s.allowed_shift_ids,
+        weekday_shift_ids: byDay ? s.weekday.map((x) => x || null) : null },
+      version: e.version,
+    }))).then((r) => r && reload());
   const savePolicy = () =>
     ps
       .run(() => ok(api(`/attendance/employees/${e.id}/policy-set`, { method: "PUT", body: { ...p, policy_set_id: p.policy_set_id || null }, version: e.version })))
@@ -537,17 +548,30 @@ export function AttendanceTab({ e, reload }: P) {
             <Field label="Effective from" name="effective_from" error={sh.error}>
               <DateInput value={s.effective_from} onChange={(x) => setS({ ...s, effective_from: x.target.value })} />
             </Field>
-            <Field label="Default shift" name="default_shift_id" error={sh.error}>
+            <Field label="Usual shift" name="default_shift_id" error={sh.error} hint="The shift they work on a day with no roster">
               <Select value={s.default_shift_id} onChange={(v) => setS({ ...s, default_shift_id: v })} options={shifts.options} placeholder="— None —" />
             </Field>
-            <Field label="Allowed shifts" name="allowed_shift_ids" error={sh.error}>
-              <MultiSelect value={s.allowed_shift_ids} onChange={(v) => setS({ ...s, allowed_shift_ids: v })} options={shifts.options} placeholder="Choose…" />
+            <Field label="Other shifts they can work" name="allowed_shift_ids" error={sh.error} hint="Used to find their shift from the punches; empty = any shift">
+              <MultiSelect value={s.allowed_shift_ids} onChange={(v) => setS({ ...s, allowed_shift_ids: v })} options={shifts.options} placeholder="Any shift" />
             </Field>
             <Field label="Reason" name="reason" error={sh.error}>
               <input value={s.reason} onChange={(x) => setS({ ...s, reason: x.target.value })} />
             </Field>
           </div>
-          <ErrorBox error={sh.error} fields={["effective_from", "default_shift_id", "allowed_shift_ids", "reason"]} />
+          <label className="row small" style={{ gap: 6, marginTop: 12 }}>
+            <input type="checkbox" checked={byDay} onChange={(x) => setByDay(x.target.checked)} /> A different shift on some days of the week
+          </label>
+          {byDay && (
+            <div className="wk-grid" role="group" aria-label="Shift per weekday">
+              {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w, i) => (
+                <Field key={w} label={w}>
+                  <Select value={s.weekday[i] || "default"} onChange={(v) => setS({ ...s, weekday: s.weekday.map((x, j) => (j === i ? (v === "default" ? "" : v) : x)) })}
+                    options={[{ value: "default", label: "Usual shift" }, ...shifts.options]} />
+                </Field>
+              ))}
+            </div>
+          )}
+          <ErrorBox error={sh.error} fields={["effective_from", "default_shift_id", "allowed_shift_ids", "weekday_shift_ids", "reason"]} />
         </Card>
       )}
       <Card title="Attendance policy set" actions={can("attendance.policy.manage") && <Button kind="main" onClick={savePolicy} disabled={ps.busy}>Save policy</Button>}>

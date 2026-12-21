@@ -203,6 +203,7 @@ export const SETTING_HELP: Record<string, Help> = {
   languages: h("Languages the employee portal offers.", "English and Tamil."),
   shift_types: h("The kinds of shift you use; new shifts can only be these.", "Fixed only: every shift has set start and end times."),
   break_types: h("The kinds of break a shift can have.", "Fixed: lunch 13:00–14:00."),
+  shift_changes_on_past_dates: h("Whether the roster can give a shift to a day that has already passed. Keep it off so past attendance can't change by accident; turn it on for a while to correct a wrong roster, and the attendance of those days is worked out again.", "Off: on 21 Dec the roster can change 21 Dec onwards only. On: HR fixes 15 Dec's wrong shift and that day is recalculated."),
   break_scope: h("Break templates are set for the whole organisation, or per branch.", "Branch: North has a 30-minute lunch, Main a 60-minute one."),
   settings_change_approval: h("A settings change by anyone other than an Org Admin waits for an Org Admin to approve it.", "On: HR changes the grace to 15 minutes; it applies after the admin approves."),
 
@@ -221,6 +222,7 @@ export const SETTING_HELP: Record<string, Help> = {
   "leave.year_end": h("What happens to unused days at the end of the leave year: lapse, carry forward, or pay out.", "Carry forward: 5 unused days move to next year."),
   "leave.carry_max": h("The most unused days carried to next year. Empty means all.", "10: 14 unused, 10 carried, 4 lapse."),
   "leave.encash_max": h("The most unused days paid out. Empty means all.", "5."),
+  "leave.encash_frequency": h("How often unused days are paid out: once at the end of the leave year, or at the end of every quarter, month or week.", "Every month: 1 day a month, 0.5 used in March, so 0.5 day is paid with March's salary."),
   "leave.encash_rate": h("How much each paid-out day is worth, in days of pay.", "2: each day pays twice a day's pay."),
   "leave.min_notice_days": h("Days of notice needed before the leave starts.", "3: leave on Friday must be asked for by Tuesday."),
   "leave.max_consecutive_days": h("The most days in one request. Empty means no limit.", "5."),

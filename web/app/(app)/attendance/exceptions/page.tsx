@@ -39,7 +39,7 @@ const isLate = (i: Item) => i.late_minutes > 0 || i.early_minutes > 0 || i.late_
 type CaseId = "missed" | "breaks" | "shift" | "check" | "short";
 const CASES: { id: CaseId; title: string; about: string; flags: string[]; bulk: Outcome[] }[] = [
   { id: "missed", title: "Missed punches", flags: ["missed_punch", "session_too_long", "auto_check_out"], bulk: ["present", "half_day"],
-    about: "Only a check-in or only a check-out, an odd number of punches, a gap too long to be one session, or a check-out added automatically. Present if the person worked; Correct punches to add the missing one." },
+    about: "Only a check-in or only a check-out, an odd number of punches, a gap too long to be one session, or a check-out added automatically. Present if the person worked; Edit punches to add the missing one." },
   { id: "breaks", title: "More punches than breaks, and long breaks", flags: ["extra_breaks", "too_many_punches", "excess_break", "break_outside_window"], bulk: ["flagged", "half_day"],
     about: "Out and back in more often than the shift has breaks, more punches than the day allows, a break longer than allowed, or a break outside its set time." },
   { id: "shift", title: "Shift not found", flags: ["shift_not_detected", "no_roster", "window_overlap"], bulk: ["flagged"],
@@ -265,7 +265,7 @@ function DailyReview() {
                     />
                   </div>
                 )}
-                {i.kind !== "absent" && <Button kind="link" onClick={() => setOpen(i)}>Correct punches</Button>}
+                <Button icon="edit_calendar" onClick={() => setOpen(i)} title="Open the day's punches on the right to add, change or remove them">Edit punches</Button>
               </div>
             </div>
           ))}

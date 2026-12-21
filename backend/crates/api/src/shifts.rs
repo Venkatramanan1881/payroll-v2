@@ -66,7 +66,7 @@ async fn shift_doc(tx: &mut Tx, id: Uuid) -> ApiResult<Value> {
 }
 
 /// The OR settings in force on `on` (shift and break types).
-async fn or_settings(tx: &mut Tx, on: NaiveDate) -> ApiResult<OrSettings> {
+pub(crate) async fn or_settings(tx: &mut Tx, on: NaiveDate) -> ApiResult<OrSettings> {
     let v: Option<Value> = sqlx::query_scalar(
         "SELECT setting_values FROM app.org_settings_versions
          WHERE settings_group = 'OR' AND valid_from <= $1 ORDER BY valid_from DESC, recorded_at DESC LIMIT 1",
@@ -415,10 +415,19 @@ pub async fn activate(ctx: Ctx, Path(id): Path<Uuid>, headers: HeaderMap, Body(r
 #[serde(deny_unknown_fields)]
 struct EmployeeShifts {
     effective_from: Option<NaiveDate>,
-    default_shift_id: Option<Uuid>,
-    #[serde(default)]
-    allowed_shift_ids: Vec<Uuid>,
+    /// Each field left out keeps its value; `null` clears it.
+    #[serde(default, deserialize_with = "present")]
+    default_shift_id: Option<Option<Uuid>>,
+    allowed_shift_ids: Option<Vec<Uuid>>,
+    /// Monday first; an empty day uses the default shift. `null` = the default shift every day.
+    #[serde(default, deserialize_with = "present")]
+    weekday_shift_ids: Option<Option<Vec<Option<Uuid>>>>,
     reason: Option<String>,
+}
+
+/// Tells a field sent as `null` (Some(None)) from one left out (None).
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 /// A dated job change of the two shift fields only (as E6), so history and scheduling work the same.
@@ -436,20 +445,47 @@ pub async fn employee_shifts(mut ctx: Ctx, Path(id): Path<Uuid>, headers: Header
     if reason.is_none() {
         errs.push(FieldError::new("reason", "required", "Give a reason"));
     }
-    check_item(&mut ctx.tx, "shifts", req.default_shift_id, "default_shift_id", &mut errs).await?;
-    let mut allowed = req.allowed_shift_ids.clone();
-    allowed.sort_by_key(Uuid::to_string);
-    allowed.dedup();
-    for s in &allowed {
-        check_item(&mut ctx.tx, "shifts", Some(*s), "allowed_shift_ids", &mut errs).await?;
+    if req.default_shift_id.is_none() && req.allowed_shift_ids.is_none() && req.weekday_shift_ids.is_none() {
+        errs.push(FieldError::new("default_shift_id", "required", "Choose a shift"));
+    }
+    if let Some(Some(w)) = &req.weekday_shift_ids {
+        if w.len() != 7 {
+            errs.push(FieldError::new("weekday_shift_ids", "invalid_value", "Give seven days, Monday first"));
+        }
+    }
+    if let Some(d) = req.effective_from {
+        crate::roster::refuse_past(&mut ctx.tx, d, "effective_from", &mut errs).await?;
+    }
+    let mut changes = Map::new();
+    let mut ids: Vec<Uuid> = Vec::new();
+    if let Some(def) = req.default_shift_id {
+        check_item(&mut ctx.tx, "shifts", def, "default_shift_id", &mut errs).await?;
+        changes.insert("default_shift_id".into(), json!(def));
+        ids.extend(def);
+    }
+    if let Some(mut allowed) = req.allowed_shift_ids.clone() {
+        allowed.sort_by_key(Uuid::to_string);
+        allowed.dedup();
+        for s in &allowed {
+            check_item(&mut ctx.tx, "shifts", Some(*s), "allowed_shift_ids", &mut errs).await?;
+        }
+        ids.extend(allowed.iter().copied());
+        changes.insert("allowed_shift_ids".into(), json!(allowed));
+    }
+    if let Some(week) = &req.weekday_shift_ids {
+        // Seven empty days is the same as none.
+        let week = week.clone().filter(|w| w.iter().any(Option::is_some));
+        for s in week.iter().flatten().flatten() {
+            check_item(&mut ctx.tx, "shifts", Some(*s), "weekday_shift_ids", &mut errs).await?;
+            ids.push(*s);
+        }
+        changes.insert("weekday_shift_ids".into(), json!(week));
     }
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }
     let (d, reason) = (req.effective_from.unwrap(), reason.unwrap());
-    let changes: Map<String, Value> = json!({ "default_shift_id": req.default_shift_id, "allowed_shift_ids": allowed }).as_object().unwrap().clone();
     // A branch's own shift can't be used at another master branch.
-    let ids: Vec<Uuid> = allowed.iter().copied().chain(req.default_shift_id).collect();
     let owners: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as("SELECT id, branch_ids FROM app.shifts WHERE id = ANY($1) AND cardinality(branch_ids) > 0")
         .bind(&ids)
         .fetch_all(&mut *ctx.tx)

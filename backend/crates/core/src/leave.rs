@@ -218,6 +218,26 @@ pub fn periods(method: CreditMethod, year: NaiveDate) -> Vec<(NaiveDate, NaiveDa
     (0..n).map(|i| (add_months(year, i * step), add_months(year, (i + 1) * step) - Duration::days(1))).collect()
 }
 
+/// LM-06b: the periods of a leave year whose leftover balance is encashed: weeks from the year's first day (the
+/// last one ends with the year), months or quarters. Yearly (or anything else) has none: year end handles it.
+pub fn encash_periods(frequency: &str, year: NaiveDate) -> Vec<(NaiveDate, NaiveDate)> {
+    let end = add_months(year, 12) - Duration::days(1);
+    match frequency {
+        "weekly" => {
+            let mut out = Vec::new();
+            let mut s = year;
+            while s <= end {
+                out.push((s, (s + Duration::days(6)).min(end)));
+                s += Duration::days(7);
+            }
+            out
+        }
+        "monthly" => periods(CreditMethod::Monthly, year),
+        "quarterly" => periods(CreditMethod::Quarterly, year),
+        _ => Vec::new(),
+    }
+}
+
 /// A period's credit for someone employed from `joined` (LM-04): a full credit when employed the whole period;
 /// a joiner gets it in full, pro-rated by the days employed, or none. Employment ending in the period pro-rates too.
 pub fn period_credit(amount: f64, period: (NaiveDate, NaiveDate), joined: NaiveDate, left: Option<NaiveDate>, rule: JoinerRule) -> f64 {
@@ -298,6 +318,16 @@ pub fn year_end(balance: f64, rule: YearEndRule, carry_max: Option<f64>, encash_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encash_periods_cover_the_year() {
+        let y = NaiveDate::from_ymd_opt(2026, 4, 1).unwrap();
+        let w = encash_periods("weekly", y);
+        assert_eq!((w.len(), w[0], w.last().unwrap().1), (53, (y, NaiveDate::from_ymd_opt(2026, 4, 7).unwrap()), NaiveDate::from_ymd_opt(2027, 3, 31).unwrap()));
+        assert_eq!(encash_periods("monthly", y).len(), 12);
+        assert_eq!(encash_periods("quarterly", y)[1], (NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(), NaiveDate::from_ymd_opt(2026, 9, 30).unwrap()));
+        assert!(encash_periods("yearly", y).is_empty());
+    }
 
     fn d(m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, m, day).unwrap()

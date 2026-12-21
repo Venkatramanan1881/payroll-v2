@@ -78,11 +78,16 @@ struct Lt {
     after_probation: bool,
     state: String,
     lapse_each_period: bool,
+    year_end: String,
+    encash_max: Option<f64>,
+    encash_rate: f64,
+    encash_frequency: String,
 }
 
 const LT_COLS: &str = "id, code, name, paid, half_day, credit_method::text, credit_days::float8, days_worked_per_credit, credit_at_start,
     joiner_rule::text, max_balance::float8, negative_allowed::float8,
-    min_notice_days, max_consecutive_days, back_date_days, sandwich, employee_type_ids, category_ids, after_probation, state::text, lapse_each_period";
+    min_notice_days, max_consecutive_days, back_date_days, sandwich, employee_type_ids, category_ids, after_probation, state::text, lapse_each_period,
+    year_end::text, encash_max::float8, encash_rate::float8, encash_frequency";
 
 async fn load_type(tx: &mut Tx, id: Uuid) -> ApiResult<Option<Lt>> {
     Ok(sqlx::query_as::<_, Lt>(&format!("SELECT {LT_COLS} FROM app.leave_types WHERE id = $1")).bind(id).fetch_optional(&mut **tx).await?)
@@ -159,6 +164,11 @@ struct TypeBody {
     after_probation: bool,
     #[serde(default)]
     lapse_each_period: bool,
+    #[serde(default = "yearly")]
+    encash_frequency: String,
+}
+fn yearly() -> String {
+    "yearly".into()
 }
 fn yes() -> bool {
     true
@@ -231,6 +241,12 @@ async fn check_type(ctx: &mut Ctx, b: &mut TypeBody, except: Option<Uuid>) -> Ap
             errs.push(FieldError::new(k, "invalid_value", "0 to 999 days, in half days"));
         }
     }
+    if !["weekly", "monthly", "quarterly", "yearly"].contains(&b.encash_frequency.as_str()) {
+        errs.push(FieldError::new("encash_frequency", "invalid_value", "Weekly, monthly, quarterly or yearly"));
+    } else if b.encash_frequency != "yearly" && b.year_end != "encash" {
+        // Paying out every period only makes sense when what is left is encashed.
+        b.encash_frequency = "yearly".into();
+    }
     if !(b.encash_rate > 0.0 && b.encash_rate <= 10.0) {
         errs.push(FieldError::new("encash_rate", "invalid_value", "Between 0 and 10 times a day's pay"));
     }
@@ -274,7 +290,7 @@ const TYPE_SET: &str = "code = $2, name = $3, paid = $4, half_day = $5, credit_m
     days_worked_per_credit = $8, credit_at_start = $9, joiner_rule = $10::app.leave_joiner_rule, max_balance = $11::float8,
     year_end = $12::app.leave_year_end, carry_max = $13::float8, encash_max = $14::float8, encash_rate = $15::float8,
     negative_allowed = $16::float8, min_notice_days = $17, max_consecutive_days = $18, back_date_days = $19, sandwich = $20,
-    employee_type_ids = $21, category_ids = $22, after_probation = $23, lapse_each_period = $24";
+    employee_type_ids = $21, category_ids = $22, after_probation = $23, lapse_each_period = $24, encash_frequency = $25";
 
 fn bind_type<'q>(q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>, b: &'q TypeBody) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
     q.bind(b.code.clone())
@@ -300,6 +316,7 @@ fn bind_type<'q>(q: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArg
         .bind(&b.category_ids)
         .bind(b.after_probation)
         .bind(b.lapse_each_period)
+        .bind(&b.encash_frequency)
 }
 
 /// POST /v1/leave/types
@@ -1447,6 +1464,36 @@ async fn credit_employee(ctx: &mut Ctx, employee: Uuid, as_of: NaiveDate, start_
                     posted += 1;
                     bal = Some(0.0);
                 }
+            }
+        }
+    }
+    // LM-06b: leave paid out every week, month or quarter: once a period has ended, what is left is encashed
+    // (up to the cap), and the year end then has only the last period's days to settle.
+    for t in types.iter().filter(|t| t.year_end == "encash" && t.encash_frequency != "yearly") {
+        if !eligible(t, &emp, as_of) {
+            continue;
+        }
+        let done: HashSet<NaiveDate> = sqlx::query_scalar(
+            "SELECT period FROM app.leave_ledger WHERE employee_id = $1 AND leave_type_id = $2 AND leave_year = $3 AND kind = 'encash' AND period IS NOT NULL",
+        )
+        .bind(employee)
+        .bind(t.id)
+        .bind(year)
+        .fetch_all(&mut *ctx.tx)
+        .await?
+        .into_iter()
+        .collect();
+        for (ps, pe) in rules::encash_periods(&t.encash_frequency, year) {
+            if pe >= as_of {
+                break;
+            }
+            if pe < emp.joined || done.contains(&ps) {
+                continue;
+            }
+            let left = balance(&mut ctx.tx, employee, t.id, year).await?;
+            let amount = t.encash_max.map_or(left, |m| m.min(left));
+            if amount > 0.0 && ledger(ctx, employee, t.id, year, "encash", -amount, Some(ps), None, Some(t.encash_rate), Some("paid by payroll")).await? {
+                posted += 1;
             }
         }
     }

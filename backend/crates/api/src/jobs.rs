@@ -408,24 +408,53 @@ pub async fn outbox_dispatch(State(s): State<AppState>, headers: HeaderMap) -> A
     dispatch_once(&s).await.map(Json)
 }
 
-/// One outbox run without the caller check; also used by the dev poller in main.rs.
 const DELIVER_AT_ONCE: usize = 5;
+/// Events taken per batch, and how long one run keeps taking batches (the scheduler calls every minute).
+const BATCH: i64 = 300;
+const RUN_FOR: std::time::Duration = std::time::Duration::from_secs(40);
 
+/// One outbox run without the caller check; also used by the dev poller in main.rs. Events that nothing
+/// listens to (e.g. DayResultChanged) are marked done in one statement, so a big recalculation can't queue
+/// thousands of them in front of punch imports; then batches run until the queue is empty or RUN_FOR is up.
 pub async fn dispatch_once(s: &AppState) -> ApiResult<Value> {
+    let started = std::time::Instant::now();
+    let mut tx = s.pool.begin().await?;
+    sqlx::query("SET LOCAL ROLE app_outbox").execute(&mut *tx).await?;
+    let handled: Vec<&str> = crate::days::RECALC_EVENTS.iter().chain(MAIL_EVENTS.iter()).copied().collect();
+    let skipped = sqlx::query("UPDATE app.outbox_events SET dispatched_at = now() WHERE dispatched_at IS NULL AND event_type <> ALL($1)")
+        .bind(&handled)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    let (mut done, mut failed) = (skipped as i64, 0i64);
+    loop {
+        let (d, f, n) = dispatch_batch(s).await?;
+        done += d;
+        failed += f;
+        if n < BATCH as usize || started.elapsed() > RUN_FOR {
+            break;
+        }
+    }
+    Ok(json!({ "dispatched": done, "failed": failed }))
+}
+
+async fn dispatch_batch(s: &AppState) -> ApiResult<(i64, i64, usize)> {
     let mut tx = s.pool.begin().await?;
     sqlx::query("SET LOCAL ROLE app_outbox").execute(&mut *tx).await?;
     // SKIP LOCKED: two dispatchers running at once never take the same event.
     let rows = sqlx::query(
         "SELECT id, org_id, event_type, payload FROM app.outbox_events
          WHERE dispatched_at IS NULL AND attempts < $1 AND ($2 OR event_type <> ALL($3))
-         ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED",
+         ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED",
     )
     .bind(MAX_ATTEMPTS)
     .bind(s.mailer.is_on())
     .bind(&MAIL_EVENTS[..])
+    .bind(BATCH)
     .fetch_all(&mut *tx)
     .await?;
-    let (mut done, mut failed) = (0, 0);
+    let (mut done, mut failed) = (0i64, 0i64);
     // Recalculation events are planned first and merged per employee, so a batch of punches recalculates each
     // employee-day once; employees then run a few at a time (each day takes its own lock). Other events go one by one.
     let mut outcomes: Vec<Result<(), String>> = Vec::with_capacity(rows.len());
@@ -482,7 +511,7 @@ pub async fn dispatch_once(s: &AppState) -> ApiResult<Value> {
         }
     }
     tx.commit().await?;
-    Ok(json!({ "dispatched": done, "failed": failed }))
+    Ok((done, failed, rows.len()))
 }
 
 async fn deliver(s: &AppState, org: Uuid, kind: &str, payload: Value) -> Result<(), String> {

@@ -374,7 +374,7 @@ pub async fn today_status(mut ctx: Ctx) -> ApiResult<Json<Value>> {
                 jsonb_build_object('id', s.id, 'code', s.code, 'name', s.name, 'start', v.start_time, 'end', v.end_time, 'is_weekly_off', false) END
          FROM app.employee_job_versions jv
          LEFT JOIN app.roster_entries re ON re.employee_id = $1 AND re.work_date = $2 AND re.superseded_at IS NULL
-         LEFT JOIN app.shifts s ON s.id = CASE WHEN re.id IS NOT NULL THEN re.shift_id ELSE jv.default_shift_id END
+         LEFT JOIN app.shifts s ON s.id = CASE WHEN re.id IS NOT NULL THEN re.shift_id ELSE app.job_shift(jv.weekday_shift_ids, jv.default_shift_id, $2) END
          LEFT JOIN LATERAL (SELECT * FROM app.shift_versions w WHERE w.shift_id = s.id AND w.state = 'approved' AND w.valid_from <= $2
                             ORDER BY w.valid_from DESC LIMIT 1) v ON true
          WHERE jv.employee_id = $1 AND jv.state = 'active' AND jv.valid @> $2::date AND (re.is_weekly_off OR s.id IS NOT NULL)",

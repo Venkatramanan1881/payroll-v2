@@ -128,7 +128,7 @@ pub(crate) async fn load_versions(tx: &mut Tx, employee: Uuid, period: Uuid) -> 
                   'allowed_branch_ids', coalesce((SELECT jsonb_agg(ab.branch_id ORDER BY ab.branch_id::text)
                       FROM app.job_version_allowed_branches ab WHERE ab.job_version_id = v.id), '[]'::jsonb),
                   -- Package 2 fields: not editable through E6, but carried into every new version.
-                  'default_shift_id', v.default_shift_id, 'policy_set_id', v.policy_set_id,
+                  'default_shift_id', v.default_shift_id, 'policy_set_id', v.policy_set_id, 'weekday_shift_ids', to_jsonb(v.weekday_shift_ids),
                   'allowed_shift_ids', coalesce((SELECT jsonb_agg(sh.shift_id ORDER BY sh.shift_id::text)
                       FROM app.job_version_allowed_shifts sh WHERE sh.job_version_id = v.id), '[]'::jsonb)) AS content
          FROM app.employee_job_versions v
@@ -167,12 +167,14 @@ pub(crate) async fn apply(ctx: &mut Ctx, employee: Uuid, period: Uuid, reps: &[R
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO app.employee_job_versions (org_id, employee_id, employment_period_id, valid,
                      master_branch_id, department_id, designation_id, category_id, employee_type_id, contractor_id,
-                     reporting_manager_id, payroll_group_id, enrolment_id, change_reason, default_shift_id, policy_set_id)
+                     reporting_manager_id, payroll_group_id, enrolment_id, change_reason, default_shift_id, policy_set_id, weekday_shift_ids)
                  SELECT $1, $2, $3, daterange($4, $5),
                      (c->>'master_branch_id')::uuid, (c->>'department_id')::uuid, (c->>'designation_id')::uuid,
                      (c->>'category_id')::uuid, (c->>'employee_type_id')::uuid, (c->>'contractor_id')::uuid,
                      (c->>'reporting_manager_id')::uuid, (c->>'payroll_group_id')::uuid, c->>'enrolment_id', $7,
-                     (c->>'default_shift_id')::uuid, (c->>'policy_set_id')::uuid
+                     (c->>'default_shift_id')::uuid, (c->>'policy_set_id')::uuid,
+                     CASE WHEN jsonb_typeof(c->'weekday_shift_ids') = 'array'
+                          THEN ARRAY(SELECT (t.x #>> '{}')::uuid FROM jsonb_array_elements(c->'weekday_shift_ids') WITH ORDINALITY AS t(x, i) ORDER BY t.i) END
                  FROM (SELECT $6::jsonb AS c) x RETURNING id",
             )
             .bind(ctx.org_id)

@@ -57,7 +57,7 @@ struct Sched {
 
 async fn schedule(tx: &mut Tx, employee: Uuid, date: NaiveDate) -> ApiResult<Option<Sched>> {
     let row: Option<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT jv.id, jv.master_branch_id, CASE WHEN re.id IS NULL THEN jv.default_shift_id WHEN re.is_weekly_off THEN NULL ELSE re.shift_id END
+        "SELECT jv.id, jv.master_branch_id, CASE WHEN re.id IS NULL THEN app.job_shift(jv.weekday_shift_ids, jv.default_shift_id, $2) WHEN re.is_weekly_off THEN NULL ELSE re.shift_id END
          FROM app.employee_job_versions jv
          LEFT JOIN app.roster_entries re ON re.employee_id = jv.employee_id AND re.work_date = $2 AND re.superseded_at IS NULL
          WHERE jv.employee_id = $1 AND jv.state = 'active' AND jv.valid @> $2::date",
@@ -129,7 +129,7 @@ pub async fn my_options(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json
         Some(my_shift) => sqlx::query_scalar(&format!(
             "WITH x AS (
                SELECT jv.employee_id, jv.id AS job,
-                 CASE WHEN re.id IS NULL THEN jv.default_shift_id WHEN re.is_weekly_off THEN NULL ELSE re.shift_id END AS shift
+                 CASE WHEN re.id IS NULL THEN app.job_shift(jv.weekday_shift_ids, jv.default_shift_id, $3) WHEN re.is_weekly_off THEN NULL ELSE re.shift_id END AS shift
                FROM app.employee_job_versions jv
                LEFT JOIN app.roster_entries re ON re.employee_id = jv.employee_id AND re.work_date = $3 AND re.superseded_at IS NULL
                WHERE jv.state = 'active' AND jv.valid @> $3::date AND jv.master_branch_id = $4 AND jv.employee_id <> $1)

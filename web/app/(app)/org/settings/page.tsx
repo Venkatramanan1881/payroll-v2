@@ -103,6 +103,7 @@ const META: Record<Group, Record<string, SettingMeta>> = {
     languages: { "x-code": "OR-03", section: "Regional", title: "Languages", desc: "Offered in the employee portal.", options: ["english", "tamil", "hindi"] },
     shift_types: { section: "Shifts", title: "Shift types used", desc: "New shifts can be only these types.", options: ["fixed", "flexible", "flexible_core", "split"] },
     break_types: { section: "Shifts", title: "Break types used", desc: "The breaks a shift can have, besides no break. Templates are named breaks set in Settings.", options: ["fixed", "flexible", "templates"] },
+    shift_changes_on_past_dates: { "x-code": "OR-05", section: "Shifts", title: "Allow shift changes on past dates", desc: "Off: the roster can't assign shifts to days before today. Turn on to correct a past roster so attendance is recalculated." },
     break_scope: { section: "Shifts", title: "Break templates are set", enum: ["organisation", "branch"], desc: "For the whole organisation, or per branch. Per branch, a shift offers only the breaks of its branches." },
   },
   AC: {

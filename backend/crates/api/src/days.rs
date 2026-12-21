@@ -37,7 +37,7 @@ const PUNCH_FLAGS: [&str; 17] = ["missed_punch", "auto_check_out", "shift_not_de
 /// Bumped when the calculation changes, so the next recalculation rewrites days whose inputs didn't change
 /// (3: more punches than the shift's breaks, long breaks always flagged, a lone check-out is a missed punch;
 /// 4: punch issues preselected as flagged).
-const ENGINE: u32 = 4;
+const ENGINE: u32 = 5;
 
 /// The expected schedule on a date (ScheduleResolver, DOMAIN_MODEL §5).
 pub(crate) struct Sched {
@@ -111,7 +111,7 @@ pub(crate) async fn schedule(tx: &mut Tx, employee: Uuid, date: NaiveDate, s: &A
                           AND (h.kind <> 'optional' OR EXISTS (SELECT 1 FROM app.optional_holiday_picks p WHERE p.holiday_id = h.id AND p.employee_id = $1 AND p.state = 'approved'))) AS holiday
          FROM app.employee_job_versions jv JOIN app.branches b ON b.id = jv.master_branch_id
          LEFT JOIN app.roster_entries re ON re.employee_id = $1 AND re.work_date = $2 AND re.superseded_at IS NULL
-         LEFT JOIN app.shifts s ON s.id = CASE WHEN re.id IS NOT NULL THEN re.shift_id ELSE jv.default_shift_id END
+         LEFT JOIN app.shifts s ON s.id = CASE WHEN re.id IS NOT NULL THEN re.shift_id ELSE app.job_shift(jv.weekday_shift_ids, jv.default_shift_id, $2) END
          {VERSION}
          WHERE jv.employee_id = $1 AND jv.state = 'active' AND jv.valid @> $2::date"
     ))
@@ -726,7 +726,7 @@ pub(crate) async fn plan_event(s: &AppState, org: Uuid, kind: &str, p: &Value) -
             "SELECT DISTINCT jv.employee_id FROM app.employee_job_versions jv
              WHERE jv.state = 'active' AND jv.valid && daterange($1, $2, '[]')
                AND (cardinality($3::uuid[]) = 0 OR jv.master_branch_id = ANY($3))
-               AND ($4::uuid IS NULL OR jv.default_shift_id = $4
+               AND ($4::uuid IS NULL OR jv.default_shift_id = $4 OR $4 = ANY(jv.weekday_shift_ids)
                     OR EXISTS (SELECT 1 FROM app.roster_entries re WHERE re.employee_id = jv.employee_id AND re.shift_id = $4 AND re.superseded_at IS NULL AND re.work_date BETWEEN $1 AND $2))",
         )
         .bind(from)

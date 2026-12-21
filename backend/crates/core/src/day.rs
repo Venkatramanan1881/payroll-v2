@@ -622,8 +622,9 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
             if !full_day || gross > required / 2 {
                 extra_break = (allowance - gap_total).max(0);
             }
+            // A fixed break, or a flexible one with a window, taken outside its window (BK-07).
             let outside = match (x.break_kind, x.break_start, x.break_end) {
-                (SessionBreak::Fixed, Some(a), Some(b)) => gaps.iter().any(|(p, q)| *p < in_shift(st, a) || *q > in_shift(st, b)),
+                (SessionBreak::Fixed | SessionBreak::Flexible, Some(a), Some(b)) => gaps.iter().any(|(p, q)| *p < in_shift(st, a) || *q > in_shift(st, b)),
                 _ => false,
             };
             ((gap_total - allowance).max(0), outside)
@@ -1040,14 +1041,13 @@ pub fn calculate(d: &DayInput) -> DayOutcome {
     out
 }
 
-/// No work on a working day: "Absent – pending" for UA-01 days, then absent (§3.1); the debit is the leave module's.
+/// No work on a working day: absent from the start, leave or no leave (§3.1, changed 2026-12-21). Leave applied
+/// within UA-01 days still replaces the absence when the day is recalculated; the debit is the leave module's.
 fn absent(d: &DayInput, rules: &mut Vec<(&'static str, String)>) -> Status {
     if d.today < d.date + Duration::days(d.settings.absent_apply_days as i64 + 1) {
-        rules.push(("UA-01", format!("pending until {}", d.date + Duration::days(d.settings.absent_apply_days as i64))));
-        Status::AbsentPending
-    } else {
-        Status::Absent
+        rules.push(("UA-01", format!("leave can still be applied until {}", d.date + Duration::days(d.settings.absent_apply_days as i64))));
     }
+    Status::Absent
 }
 
 #[cfg(test)]
@@ -1440,10 +1440,10 @@ mod tests {
         d.holiday = false;
         d.weekly_off = true;
         assert_eq!(calculate(&d).status, Status::WeeklyOff);
-        // UA-01: absent with no leave is pending for 3 days, then absent.
+        // No punches and no leave: absent at once (UA-01 only keeps leave open for 3 days).
         let mut d = day(&sh, &s, vec![]);
         d.today = date() + Duration::days(2);
-        assert_eq!(calculate(&d).status, Status::AbsentPending);
+        assert_eq!(calculate(&d).status, Status::Absent);
         d.today = date() + Duration::days(4);
         assert_eq!(calculate(&d).status, Status::Absent);
         s.present_by_default = true;

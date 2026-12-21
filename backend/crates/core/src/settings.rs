@@ -140,6 +140,8 @@ pub struct OrSettings {
     pub break_scope: BreakScope,         // break templates for the whole organisation, or per branch
     pub shift_types: Vec<ShiftKind>,     // the shift types this organisation uses; at least one
     pub break_types: Vec<BreakType>,     // the break types it uses; none = shifts have no breaks
+    /// OR-05: shifts may be assigned to dates before today (to correct a roster and recalculate attendance).
+    pub shift_changes_on_past_dates: bool,
 }
 
 impl Default for OrSettings {
@@ -153,6 +155,7 @@ impl Default for OrSettings {
             break_scope: BreakScope::Organisation,
             shift_types: vec![ShiftKind::Fixed, ShiftKind::Flexible, ShiftKind::FlexibleCore, ShiftKind::Split],
             break_types: vec![BreakType::Fixed, BreakType::Flexible, BreakType::Templates],
+            shift_changes_on_past_dates: false,
         }
     }
 }

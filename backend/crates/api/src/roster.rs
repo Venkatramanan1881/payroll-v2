@@ -55,7 +55,8 @@ pub async fn view(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
     // Employees visible to the caller, as placed on the first day of the range; 100 per page.
     // With the placement names, so the grid can filter its employee column by them.
     let mut qb = QueryBuilder::new(
-        "SELECT e.id, e.employee_code, e.full_name,
+        "SELECT e.id, e.employee_code, e.full_name, e.row_version,
+           to_jsonb(jv.weekday_shift_ids) AS weekday_shift_ids, jv.default_shift_id,
            (SELECT name FROM app.branches WHERE id = jv.master_branch_id) AS branch,
            (SELECT name FROM app.departments WHERE id = jv.department_id) AS department,
            (SELECT name FROM app.designations WHERE id = jv.designation_id) AS designation,
@@ -80,14 +81,14 @@ pub async fn view(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
         "SELECT x.employee_id, jsonb_object_agg(x.d::text, x.entry) FROM (
            SELECT e.id AS employee_id, d::date AS d,
              CASE WHEN re.id IS NOT NULL THEN jsonb_build_object('shift_id', re.shift_id, 'code', s.code, 'is_weekly_off', re.is_weekly_off, 'source', re.source)
-                  WHEN jv.default_shift_id IS NOT NULL THEN jsonb_build_object('shift_id', jv.default_shift_id, 'code', s2.code, 'is_weekly_off', false, 'source', 'default')
+                  WHEN s2.id IS NOT NULL THEN jsonb_build_object('shift_id', s2.id, 'code', s2.code, 'is_weekly_off', false, 'source', 'default')
                   WHEN hol.h IS NOT NULL THEN '{}'::jsonb
              END || CASE WHEN hol.h IS NOT NULL THEN jsonb_build_object('holiday', hol.h) ELSE '{}' END AS entry
            FROM unnest($1::uuid[]) e(id) CROSS JOIN generate_series($2::date, $3::date, interval '1 day') d
            LEFT JOIN app.roster_entries re ON re.employee_id = e.id AND re.work_date = d::date AND re.superseded_at IS NULL
            LEFT JOIN app.shifts s ON s.id = re.shift_id
            LEFT JOIN app.employee_job_versions jv ON jv.employee_id = e.id AND jv.state = 'active' AND jv.valid @> d::date
-           LEFT JOIN app.shifts s2 ON s2.id = jv.default_shift_id
+           LEFT JOIN app.shifts s2 ON s2.id = app.job_shift(jv.weekday_shift_ids, jv.default_shift_id, d::date)
            -- The master branch's calendar for the year; an optional holiday only with an approved pick.
            LEFT JOIN LATERAL (SELECT jsonb_build_object('id', h.id, 'name', h.name, 'kind', h.kind) AS h
              FROM app.branch_calendars bc JOIN app.holidays h ON h.calendar_id = bc.calendar_id AND h.holiday_date = d::date AND h.removed_at IS NULL
@@ -113,15 +114,19 @@ pub async fn view(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
                     "id": id, "employee_code": r.get::<String, _>("employee_code"), "full_name": r.get::<String, _>("full_name"),
                     "branch": r.get::<Option<String>, _>("branch"), "department": r.get::<Option<String>, _>("department"),
                     "designation": r.get::<Option<String>, _>("designation"), "employee_type": r.get::<Option<String>, _>("employee_type"),
-                    "category": r.get::<Option<String>, _>("category"),
+                    "category": r.get::<Option<String>, _>("category"), "version": r.get::<i32, _>("row_version"),
+                    // On the first day shown: the default shift and the shift per weekday (Monday first), if any.
+                    "default_shift_id": r.get::<Option<Uuid>, _>("default_shift_id"),
+                    "weekday_shift_ids": r.get::<Option<Value>, _>("weekday_shift_ids"),
                 },
                 "entries": by_id.get(&id).cloned().unwrap_or(json!({})),
             })
         })
         .collect();
     let next = more.then(|| people.last().map(|r| r.get::<String, _>("employee_code"))).flatten();
+    let past = past_allowed(&mut ctx.tx).await?;
     ctx.commit().await?;
-    Ok(Json(json!({ "from": from, "to": to, "rows": rows, "next_cursor": next })))
+    Ok(Json(json!({ "from": from, "to": to, "rows": rows, "next_cursor": next, "past_changes": past, "today": today() })))
 }
 
 // ---------- applying entries (R2, R4, R5) ----------
@@ -134,6 +139,21 @@ pub(crate) struct Entry {
     pub shift_id: Option<Uuid>,
     #[serde(default)]
     pub is_weekly_off: bool,
+}
+
+/// OR-05: whether shifts may be assigned to dates before today.
+pub(crate) async fn past_allowed(tx: &mut sqlx::Transaction<'static, sqlx::Postgres>) -> ApiResult<bool> {
+    Ok(crate::shifts::or_settings(tx, today()).await?.shift_changes_on_past_dates)
+}
+
+const PAST_MSG: &str = "Shifts can't be assigned to past dates. An admin can allow it in Settings → Organisation.";
+
+/// Adds a field error when `d` is before today and OR-05 doesn't allow past dates.
+pub(crate) async fn refuse_past(tx: &mut sqlx::Transaction<'static, sqlx::Postgres>, d: NaiveDate, field: &str, errs: &mut Vec<FieldError>) -> ApiResult<()> {
+    if d < today() && !past_allowed(tx).await? {
+        errs.push(FieldError::new(field, "past_date", PAST_MSG));
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -150,10 +170,15 @@ pub(crate) async fn apply_entries(ctx: &mut Ctx, em: &EmSettings, entries: Vec<E
     let mut editable: HashMap<Uuid, bool> = HashMap::new();
     let mut shifts: HashMap<Uuid, Option<(String, Vec<Uuid>)>> = HashMap::new();
     let mut changed: BTreeMap<Uuid, Vec<Value>> = BTreeMap::new();
+    let (past_ok, today) = (past_allowed(&mut ctx.tx).await?, today());
     for en in entries {
         let fail = |code: &str| json!({ "employee_id": en.employee_id, "work_date": en.work_date, "code": code });
         if en.shift_id.is_some() == en.is_weekly_off {
             out.failed.push(fail("invalid_value"));
+            continue;
+        }
+        if !past_ok && en.work_date < today {
+            out.failed.push(fail("past_date"));
             continue;
         }
         let ok = match editable.get(&en.employee_id) {
@@ -313,6 +338,11 @@ pub async fn clear(mut ctx: Ctx, Body(raw): Body) -> ApiResult<Json<Value>> {
     let reason = req.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).ok_or_else(|| {
         AppError::validation(vec![FieldError::new("reason", "required", "Give a reason")])
     })?;
+    let mut errs = Vec::new();
+    refuse_past(&mut ctx.tx, from, "from", &mut errs).await?;
+    if !errs.is_empty() {
+        return Err(AppError::validation(errs).into());
+    }
     let em = em_settings(&mut ctx.tx, today()).await?;
     crate::employees::require_edit(&mut ctx, req.employee_id, MANAGE, &em).await?;
     let dates: Vec<NaiveDate> = sqlx::query_scalar(

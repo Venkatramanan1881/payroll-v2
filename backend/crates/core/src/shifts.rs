@@ -83,13 +83,18 @@ pub struct DayBreak {
     pub break_end: Option<NaiveTime>,
 }
 
-/// A session or day break fits `start`–`end`: none has no minutes; flexible is shorter than the span; fixed
-/// lies inside it and its minutes are its window's length.
+/// A session or day break fits `start`–`end`: none has no minutes; flexible is shorter than the span, and its
+/// optional window (when it may be taken) lies inside it and is at least as long as the break; fixed lies inside
+/// it and its minutes are its window's length.
 fn break_fits(kind: SessionBreak, minutes: u32, bs: Option<NaiveTime>, be: Option<NaiveTime>, start: NaiveTime, end: NaiveTime) -> bool {
     let span = after(start, end);
     match (kind, bs, be) {
         (SessionBreak::None, None, None) => minutes == 0,
         (SessionBreak::Flexible, None, None) => minutes > 0 && (minutes as i64) < span,
+        (SessionBreak::Flexible, Some(bs), Some(be)) => {
+            let (o1, o2) = (after(start, bs), after(start, be));
+            minutes > 0 && (minutes as i64) < span && 0 <= o1 && o1 < o2 && o2 <= span && o2 - o1 >= minutes as i64
+        }
         (SessionBreak::Fixed, Some(bs), Some(be)) => {
             let (o1, o2) = (after(start, bs), after(start, be));
             0 <= o1 && o1 < o2 && o2 <= span && o2 - o1 == minutes as i64 && (minutes as i64) < span
@@ -354,6 +359,11 @@ mod tests {
         assert!(ok.check().is_empty());
         assert_eq!(ok.half_sessions.unwrap()[0].required_minutes(), 330);
         // Uneven, no break in the first: 10–15 and 15–22.
+        // A flexible break may carry a window: inside the session and no shorter than the break.
+        let windowed = ShiftTimes { half_sessions: Some([ses((10, 0), (16, 0), SessionBreak::Flexible, 30, Some(((12, 0), (14, 0)))), ses((16, 0), (22, 0), SessionBreak::None, 0, None)]), ..base.clone() };
+        assert!(windowed.check().is_empty(), "{:?}", windowed.check());
+        let tight = ShiftTimes { half_sessions: Some([ses((10, 0), (16, 0), SessionBreak::Flexible, 30, Some(((12, 0), (12, 15)))), ses((16, 0), (22, 0), SessionBreak::None, 0, None)]), ..base.clone() };
+        assert!(!tight.check().is_empty());
         let uneven = ShiftTimes { half_sessions: Some([ses((10, 0), (15, 0), SessionBreak::None, 0, None), ses((15, 0), (22, 0), SessionBreak::Flexible, 60, None)]), ..base.clone() };
         assert!(uneven.check().is_empty());
         let overlap = ShiftTimes { half_sessions: Some([ses((10, 0), (17, 0), SessionBreak::None, 0, None), ses((16, 0), (22, 0), SessionBreak::None, 0, None)]), ..base.clone() };

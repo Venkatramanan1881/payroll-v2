@@ -37,11 +37,13 @@ const splitSessions = (t: Times, at?: string): Ses[] => {
 };
 const breakBody = (x: OwnBreak) => ({
   break_kind: x.break_kind, break_minutes: sesMinutes(x),
-  break_start: x.break_kind === "fixed" ? toTime(x.break_start) : null, break_end: x.break_kind === "fixed" ? toTime(x.break_end) : null,
+  // Fixed: its times. Flexible: an optional window it must be taken in (both times, or neither).
+  break_start: x.break_kind === "fixed" || (x.break_kind === "flexible" && x.break_start && x.break_end) ? toTime(x.break_start) : null,
+  break_end: x.break_kind === "fixed" || (x.break_kind === "flexible" && x.break_start && x.break_end) ? toTime(x.break_end) : null,
 });
 const sessionsBody = (xs: Ses[]) => xs.map((x) => ({ start: toTime(x.start), end: toTime(x.end), ...breakBody(x) }));
 const ownBreakText = (b: OwnBreak) =>
-  b.break_kind === "fixed" ? `Fixed ${hhmm(b.break_start)}–${hhmm(b.break_end)}` : b.break_kind === "flexible" ? `Flexible ${b.break_minutes} min` : "No break";
+  b.break_kind === "fixed" ? `Fixed ${hhmm(b.break_start)}–${hhmm(b.break_end)}` : b.break_kind === "flexible" ? `Flexible ${b.break_minutes} min${b.break_start && b.break_end ? ` between ${hhmm(b.break_start)}–${hhmm(b.break_end)}` : ""}` : "No break";
 type Brk = { id: string; code: string; name: string; paid: boolean; minutes: number; window_start: string | null; window_end: string | null; branch_ids?: string[] };
 const brkText = (b: Brk) => `${b.minutes} min, ${b.paid ? "paid" : "unpaid"}${b.window_start ? `, ${hhmm(b.window_start)}–${hhmm(b.window_end)}` : ""}`;
 const breakCell = (v: Times | null | undefined) =>
@@ -133,7 +135,13 @@ function SessionEditor({ x, i, set }: { x: Ses; i: number; set: (x: Ses) => void
 function BreakTimes({ x, set }: { x: OwnBreak; set: (x: OwnBreak) => void }) {
   const f = (k: keyof OwnBreak) => (v: any) => set({ ...x, [k]: v });
   if (x.break_kind === "flexible")
-    return <Field label="Minutes"><input type="number" min={1} value={x.break_minutes} onChange={(e) => f("break_minutes")(Number(e.target.value))} style={{ width: 100 }} /></Field>;
+    return (
+      <>
+        <Field label="Minutes"><input type="number" min={1} value={x.break_minutes} onChange={(e) => f("break_minutes")(Number(e.target.value))} style={{ width: 100 }} /></Field>
+        <Field label="Take it between" hint="Leave empty for any time"><TimeInput value={x.break_start} onChange={(e) => f("break_start")(e.target.value)} /></Field>
+        <Field label="and"><TimeInput value={x.break_end} onChange={(e) => f("break_end")(e.target.value)} /></Field>
+      </>
+    );
   if (x.break_kind === "fixed")
     return (
       <>
@@ -178,7 +186,9 @@ function TimesForm({ t, set, error, branchIds = [] }: { t: Times; set: (t: Times
   const mode: string = t._mode ?? (t.day_break ? t.day_break.break_kind : ids.length ? "templates" : "none");
   const pickMode = (m: string) =>
     set(m === "templates" ? { ...t, _mode: m, day_break: null }
-      : { ...t, _mode: m, day_break: { break_minutes: 60, break_start: "13:00", break_end: "14:00", ...t.day_break, break_kind: m } });
+      : { ...t, _mode: m, day_break: m === "flexible"
+        ? { break_minutes: t.day_break?.break_minutes || 60, break_start: "12:00", break_end: "16:00", break_kind: m }
+        : { break_minutes: 60, break_start: "13:00", break_end: "14:00", ...t.day_break, break_kind: m } });
   const flexible = t.kind === "flexible" || t.kind === "flexible_core";
   const halves = halvesOf(t);
   const sessionErrors = ["half_sessions", "half_sessions[0]", "half_sessions[1]"].map((k, i) => {
@@ -188,14 +198,14 @@ function TimesForm({ t, set, error, branchIds = [] }: { t: Times; set: (t: Times
 
   return (
     <>
-      <div className="form-section">
-        <h3>Type</h3>
+      <details className="form-section more-opts" open={t.kind !== "fixed"}>
+        <summary>Shift type: {({ fixed: "Fixed", flexible: "Flexible", flexible_core: "Flexible + core", split: "Split" } as Record<string, string>)[t.kind] ?? t.kind} (change only for flexible or split shifts)</summary>
         <Field label="" name="kind" error={error}>
           <Chips value={t.kind}
             onChange={(k) => set(withNight({ ...t, kind: k, break_kind: k === "split" ? t.break_kind || "fixed" : "" }))}
             options={allowed([["fixed", "Fixed"], ["flexible", "Flexible"], ["flexible_core", "Flexible + core"], ["split", "Split"]], shiftTypes, t.kind)} />
         </Field>
-      </div>
+      </details>
 
       <div className="form-section">
         <h3>Timing</h3>
@@ -257,19 +267,19 @@ function TimesForm({ t, set, error, branchIds = [] }: { t: Times; set: (t: Times
       </div>
 
       {t.kind === "fixed" && (
-        <div className="form-section">
-          <h3>Half day</h3>
+        <details className="form-section more-opts">
+          <summary>Half day sessions (the first and second half of the day)</summary>
           <div className="stack" style={{ gap: 12 }}>
             {sessionErrors}
             {halves.map((x, i) => (
               <SessionEditor key={i} x={x} i={i} set={(nx) => set({ ...t, half_sessions: halves.map((y, j) => (j === i ? nx : y)) })} />
             ))}
           </div>
-        </div>
+        </details>
       )}
 
       <details className="form-section">
-        <summary className="small muted" style={{ cursor: "pointer" }}>Punch window</summary>
+        <summary className="small muted" style={{ cursor: "pointer" }}>Punch window (how early and late a punch still counts for this shift)</summary>
         <div className="grid2" style={{ marginTop: 12 }}>
           {hours("window_before_min", "Hours before start")}
           {hours("window_after_min", "Hours after end")}
@@ -320,14 +330,35 @@ export default function Shifts() {
   );
 }
 
+/** Ready-made shifts for "New shift": pick one, then change what differs. */
+const SHIFT_PRESETS: { label: string; t: Partial<Times> }[] = [
+  { label: "Day 9 am – 6 pm, 1 h lunch", t: { start_time: "09:00", end_time: "18:00", required_minutes: 480, day_break: { break_kind: "fixed", break_minutes: 60, break_start: "13:00", break_end: "14:00" }, _mode: "fixed" } },
+  { label: "Shop 10 am – 9 pm, 1 h break", t: { start_time: "10:00", end_time: "21:00", required_minutes: 600, day_break: { break_kind: "flexible", break_minutes: 60, break_start: "13:00", break_end: "16:00" }, _mode: "flexible" } },
+  { label: "Morning 6 am – 2 pm", t: { start_time: "06:00", end_time: "14:00", required_minutes: 480, day_break: null, _mode: "none" } },
+  { label: "Evening 2 pm – 10 pm", t: { start_time: "14:00", end_time: "22:00", required_minutes: 480, day_break: null, _mode: "none" } },
+  { label: "Night 10 pm – 6 am", t: { start_time: "22:00", end_time: "06:00", required_minutes: 480, day_break: null, _mode: "none" } },
+];
+const hm12 = (v: string) => { const m = toMin(v), h = Math.floor(m / 60) % 12 || 12; return `${h}${m % 60 ? `:${String(m % 60).padStart(2, "0")}` : ""} ${m < 720 ? "am" : "pm"}`; };
+/** The shift in one plain sentence. */
+function shiftText(t: Times) {
+  const brk = t.day_break && t.day_break.break_kind !== "none" ? `, with a ${t.day_break.break_minutes}-minute ${t.day_break.break_kind !== "flexible" ? "break" : t.day_break.break_start && t.day_break.break_end ? `break taken any time between ${hm12(t.day_break.break_start)} and ${hm12(t.day_break.break_end)}` : "break taken any time"}` : "";
+  return `${hm12(t.start_time)} to ${hm12(t.end_time)}${t.is_night ? " (ends the next day)" : ""}${brk}. A full day is ${toHours(t.required_minutes)} hours of work; less is a half day or cut as the policy says.`;
+}
+
 function CreateShift({ branches, onClose, onDone }: { branches: { value: string; label: string }[]; onClose: () => void; onDone: () => void }) {
   const act = useAction();
   const [head, setHead] = useState({ code: "", name: "", branch_ids: [] as string[], valid_from: today() });
-  const [t, setT] = useState<Times>({ ...DEFAULT_TIMES });
+  const [t, setT0] = useState<Times>({ ...DEFAULT_TIMES });
+  // Code and name follow the times ("0900-1800", "09:00 to 18:00") until HR types their own.
+  const [named, setNamed] = useState(false);
+  const setT = (n: Times) => {
+    setT0(n);
+    if (!named && n.start_time && n.end_time) setHead((h) => ({ ...h, code: `${n.start_time.replace(":", "")}-${n.end_time.replace(":", "")}`, name: `${n.start_time} to ${n.end_time}` }));
+  };
   const { shiftTypes } = useShiftSettings();
   // A new shift starts on a type the organisation uses (Fixed unless it is turned off).
   useEffect(() => {
-    if (!shiftTypes.includes(t.kind)) setT((x) => withNight({ ...x, kind: shiftTypes[0], break_kind: shiftTypes[0] === "split" ? "fixed" : "" }));
+    if (!shiftTypes.includes(t.kind)) setT0((x: Times) => withNight({ ...x, kind: shiftTypes[0], break_kind: shiftTypes[0] === "split" ? "fixed" : "" }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shiftTypes.join()]);
   const save = () =>
@@ -339,9 +370,18 @@ function CreateShift({ branches, onClose, onDone }: { branches: { value: string;
     });
   return (
     <Modal open wide title="New shift" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Create</Button></>}>
+      <div className="form-section">
+        <h3>Start from</h3>
+        <div className="preset-row">
+          {SHIFT_PRESETS.map((p) => (
+            <button key={p.label} type="button" className="preset" onClick={() => setT(withNight({ ...DEFAULT_TIMES, kind: t.kind, ...p.t } as Times))}><b>{p.label}</b></button>
+          ))}
+        </div>
+        <div className="note" role="status">{shiftText(t)}</div>
+      </div>
       <div className="grid2 form-section">
-        <Field label="Code" name="code" error={act.error}><input value={head.code} onChange={(e) => setHead({ ...head, code: e.target.value })} /></Field>
-        <Field label="Name" name="name" error={act.error}><input value={head.name} onChange={(e) => setHead({ ...head, name: e.target.value })} /></Field>
+        <Field label="Code" name="code" error={act.error} hint="Filled from the times; change it if you like"><input value={head.code} onChange={(e) => { setNamed(true); setHead({ ...head, code: e.target.value }); }} /></Field>
+        <Field label="Name" name="name" error={act.error}><input value={head.name} onChange={(e) => { setNamed(true); setHead({ ...head, name: e.target.value }); }} /></Field>
         <Field label="Branches" name="branch_ids" error={act.error}>
           <MultiSelect value={head.branch_ids} onChange={(v) => setHead({ ...head, branch_ids: v })} options={branches} placeholder="All branches" search />
         </Field>

@@ -12,7 +12,7 @@ type LT = {
   days_worked_per_credit: number | null; credit_at_start: boolean; joiner_rule: string; max_balance: number | null;
   year_end: string; carry_max: number | null; encash_max: number | null; encash_rate: number; negative_allowed: number;
   min_notice_days: number; max_consecutive_days: number | null; back_date_days: number | null; sandwich: boolean;
-  employee_type_ids: string[]; category_ids: string[]; after_probation: boolean; lapse_each_period: boolean; state: string; version: number; used?: boolean;
+  employee_type_ids: string[]; category_ids: string[]; after_probation: boolean; lapse_each_period: boolean; encash_frequency: string; state: string; version: number; used?: boolean;
 };
 
 const METHODS: Record<string, string> = {
@@ -35,9 +35,39 @@ const BLANK: Partial<LT> = {
   code: "", name: "", paid: true, half_day: true, credit_method: "monthly", credit_days: 1, days_worked_per_credit: 20, credit_at_start: false,
   joiner_rule: "prorated", max_balance: null, year_end: "lapse", carry_max: null, encash_max: null, encash_rate: 1, negative_allowed: 0,
   min_notice_days: 0, max_consecutive_days: null, back_date_days: 3, sandwich: true, employee_type_ids: [], category_ids: [], after_probation: false,
-  lapse_each_period: false,
+  lapse_each_period: false, encash_frequency: "yearly",
 };
 const KEYS = Object.keys(BLANK) as (keyof LT)[];
+const PAY_OUT: Record<string, string> = { yearly: "Once a year, at the end of the leave year", quarterly: "Every quarter", monthly: "Every month", weekly: "Every week" };
+
+/** Ready-made starting points for a new type: pick one, then change what differs. */
+const PRESETS: { label: string; about: string; v: Partial<LT> }[] = [
+  { label: "Casual leave", about: "1 day a month, half days allowed, unused days lapse at year end",
+    v: { code: "CL", name: "Casual Leave", paid: true, half_day: true, credit_method: "monthly", credit_days: 1, year_end: "lapse", min_notice_days: 1 } },
+  { label: "Sick leave", about: "12 days at the start of the year, can be asked for after the day",
+    v: { code: "SL", name: "Sick Leave", paid: true, half_day: true, credit_method: "yearly_grant", credit_days: 12, year_end: "lapse", back_date_days: 7, min_notice_days: 0 } },
+  { label: "Earned leave", about: "1 day for every 20 days worked, carried forward up to 30 days",
+    v: { code: "EL", name: "Earned Leave", paid: true, half_day: false, credit_method: "days_worked", credit_days: 1, days_worked_per_credit: 20, year_end: "carry_forward", carry_max: 30, min_notice_days: 7 } },
+  { label: "Paid out every month", about: "1 day a month; what is not used is paid with the month's salary",
+    v: { code: "PL", name: "Paid Leave", paid: true, half_day: true, credit_method: "monthly", credit_days: 1, year_end: "encash", encash_frequency: "monthly", encash_rate: 1 } },
+  { label: "Loss of pay", about: "Unpaid leave, no balance",
+    v: { code: "LOP", name: "Loss of Pay", paid: false, half_day: true, credit_method: "none", credit_days: 0, year_end: "lapse" } },
+];
+
+/** What the type does, in one or two plain sentences (shown while editing). */
+function explain(f: Partial<LT>) {
+  if (!f.paid) return "Unpaid: no balance is kept; each day taken is cut from pay.";
+  const n = (x?: number | null) => `${x ?? 0} day${x === 1 ? "" : "s"}`;
+  const how = f.credit_method === "yearly_grant" ? `${n(f.credit_days)} at the start of each leave year`
+    : f.credit_method === "monthly" ? `${n(f.credit_days)} every month` : f.credit_method === "quarterly" ? `${n(f.credit_days)} every quarter`
+      : f.credit_method === "days_worked" ? `${n(f.credit_days)} for every ${f.days_worked_per_credit ?? "?"} days worked` : "no days on their own (HR adds them)";
+  const end = f.lapse_each_period ? `unused days lapse at the end of each ${f.credit_method === "quarterly" ? "quarter" : "month"}`
+    : f.year_end === "carry_forward" ? `unused days move to next year${f.carry_max != null ? ` (up to ${n(f.carry_max)})` : ""}`
+      : f.year_end === "encash" ? `unused days are paid out ${f.encash_frequency && f.encash_frequency !== "yearly" ? `every ${{ weekly: "week", monthly: "month", quarterly: "quarter" }[f.encash_frequency]}` : "at the end of the year"}${f.encash_max != null ? ` (up to ${n(f.encash_max)} each time)` : ""}`
+        : f.year_end === "carry_then_encash" ? "unused days move to next year up to a limit, and the rest are paid out"
+          : "unused days lapse at the end of the year";
+  return `Each person gets ${how}; ${end}.${f.half_day ? " Half days are allowed." : ""}`;
+}
 
 /** How a type is credited, in a few words for the table. */
 function credit(t: LT) {
@@ -51,13 +81,13 @@ function credit(t: LT) {
     default: return "Added by HR";
   }
 }
-function yearEnd(t: LT) {
+function yearEnd(t: LT): string {
   if (!t.paid) return "—";
   if (t.lapse_each_period) return `Lapse each ${t.credit_method === "quarterly" ? "quarter" : "month"}`;
   const cap = (x: number | null) => (x == null ? "all" : `up to ${x}`);
   switch (t.year_end) {
     case "carry_forward": return `Carry ${cap(t.carry_max)}`;
-    case "encash": return `Encash ${cap(t.encash_max)} at ${t.encash_rate}× pay`;
+    case "encash": return `Encash ${cap(t.encash_max)} at ${t.encash_rate}× pay${t.encash_frequency && t.encash_frequency !== "yearly" ? `, ${t.encash_frequency}` : ""}`;
     case "carry_then_encash": return `Carry ${cap(t.carry_max)}, encash ${cap(t.encash_max)} at ${t.encash_rate}×`;
     default: return "Lapse";
   }
@@ -155,6 +185,19 @@ export default function LeaveTypes() {
         onClose={() => setEdit(null)}
         footer={<><Button onClick={() => setEdit(null)}>Cancel</Button><Button kind="main" disabled={act.busy} onClick={save}>Save</Button></>}
       >
+        {edit === "new" && (
+          <>
+            <h3 className="set-head">Start from</h3>
+            <div className="preset-row">
+              {PRESETS.map((p) => (
+                <button key={p.label} type="button" className="preset" onClick={() => setF({ ...BLANK, ...p.v })}>
+                  <b>{p.label}</b><span className="muted small">{p.about}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="note" role="status">{explain(f)}</div>
         <h3 className="set-head">The leave</h3>
         <div className="grid2">
           <Field label="Code" name="code" info={SETTING_HELP["leave.code"]} error={act.error} hint="Up to 8 letters, such as CL" required><input value={f.code ?? ""} onChange={(e) => set({ code: e.target.value.toUpperCase() })} /></Field>
@@ -213,9 +256,14 @@ export default function LeaveTypes() {
               {(f.year_end === "carry_forward" || f.year_end === "carry_then_encash") && (
                 <Field label="Carry forward up to" name="carry_max" info={SETTING_HELP["leave.carry_max"]} error={act.error} hint="Days; empty = all"><Num value={f.carry_max} onChange={(v) => set({ carry_max: v })} placeholder="All" /></Field>
               )}
+              {f.year_end === "encash" && !f.lapse_each_period && (
+                <Field label="Paid out" name="encash_frequency" info={SETTING_HELP["leave.encash_frequency"]} error={act.error} hint="What is left at the end of each period is paid with that period's salary">
+                  <Select value={f.encash_frequency ?? "yearly"} onChange={(v) => set({ encash_frequency: v || "yearly" })} options={opts(PAY_OUT)} />
+                </Field>
+              )}
               {(f.year_end === "encash" || f.year_end === "carry_then_encash") && (
                 <>
-                  <Field label="Encash up to" name="encash_max" info={SETTING_HELP["leave.encash_max"]} error={act.error} hint="Days; empty = all"><Num value={f.encash_max} onChange={(v) => set({ encash_max: v })} placeholder="All" /></Field>
+                  <Field label={f.year_end === "encash" && f.encash_frequency !== "yearly" ? "Encash up to (each time)" : "Encash up to"} name="encash_max" info={SETTING_HELP["leave.encash_max"]} error={act.error} hint="Days; empty = all"><Num value={f.encash_max} onChange={(v) => set({ encash_max: v })} placeholder="All" /></Field>
                   <Field label="Each encashed day pays" name="encash_rate" info={SETTING_HELP["leave.encash_rate"]} error={act.error} hint="Times one day's pay, such as 2 for twice">
                     <Num value={f.encash_rate} step={0.25} min={0.25} onChange={(v) => set({ encash_rate: v ?? 1 })} />
                   </Field>
@@ -225,6 +273,8 @@ export default function LeaveTypes() {
           </>
         )}
 
+        <details className="more-opts">
+        <summary>More options: notice, late requests, sandwich rule, who gets it</summary>
         <h3 className="set-head">Asking for it</h3>
         <div className="grid2">
           <Field label="Notice needed" name="min_notice_days" info={SETTING_HELP["leave.min_notice_days"]} error={act.error} hint="Days before the leave starts"><Num value={f.min_notice_days} step={1} onChange={(v) => set({ min_notice_days: v ?? 0 })} /></Field>
@@ -247,6 +297,7 @@ export default function LeaveTypes() {
           </Field>
           <Field label="Probation" name="after_probation" info={SETTING_HELP["leave.after_probation"]} error={act.error}><Check label="Only after probation ends" value={f.after_probation} onChange={(v) => set({ after_probation: v })} /></Field>
         </div>
+        </details>
         <ErrorBox error={act.error} fields={KEYS as string[]} />
       </Modal>
       <ReasonDialog

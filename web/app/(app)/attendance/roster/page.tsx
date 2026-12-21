@@ -9,7 +9,11 @@ import { DateInput } from "@/components/DateTime";
 
 type Entry = { shift_id?: string | null; code?: string | null; is_weekly_off?: boolean; source?: string; holiday?: { name: string; kind: string } };
 type Row = {
-  employee: { id: string; employee_code: string; full_name: string; branch?: string | null; department?: string | null; designation?: string | null; employee_type?: string | null; category?: string | null };
+  employee: {
+    id: string; employee_code: string; full_name: string; branch?: string | null; department?: string | null; designation?: string | null; employee_type?: string | null; category?: string | null;
+    /** Record version (If-Match), the default shift and the shift per weekday (Monday first) on the first day shown. */
+    version?: number; default_shift_id?: string | null; weekday_shift_ids?: (string | null)[] | null;
+  };
   entries: Record<string, Entry>;
 };
 /** Fields the Employee column can be filtered by (Excel-style, from its header). */
@@ -22,7 +26,7 @@ const EMP_FILTERS: { label: string; get: (r: Row) => string | null | undefined }
   { label: "Employee type", get: (r) => r.employee.employee_type },
   { label: "Category", get: (r) => r.employee.category },
 ];
-type View = { from: string; to: string; rows: Row[]; next_cursor: string | null };
+type View = { from: string; to: string; rows: Row[]; next_cursor: string | null; past_changes?: boolean; today?: string };
 type ShiftItem = { id: string; code: string; name: string; current: { start_time: string; end_time: string } | null };
 /** What a cell is set to: a shift, a weekly off, or nothing (no roster entry: the default shift applies). */
 type Value = { shift_id: string } | { off: true } | null;
@@ -54,8 +58,10 @@ export default function Roster() {
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(addDays(today(), 30));
   // Grid: two weeks from `from`. List: any range up to 62 days, one shift per employee for the whole range.
-  const [mode, setMode] = useState<"grid" | "list">("grid");
-  const until = mode === "grid" ? addDays(from, GRID_DAYS - 1) : to;
+  // Grid: two weeks. List: one shift per employee over a range. Week: a shift per weekday (Mon–Sun).
+  // List and Week with no end date change the employee's default from the start date instead of rostering days.
+  const [mode, setMode] = useState<"grid" | "list" | "week">("grid");
+  const until = mode === "grid" ? addDays(from, GRID_DAYS - 1) : to || addDays(from, mode === "week" ? 6 : GRID_DAYS - 1);
   const [branch, setBranch] = useState("");
   const [dept, setDept] = useState("");
   // Date range, branch and department apply on Submit (not while there are unsaved changes).
@@ -78,6 +84,7 @@ export default function Roster() {
   const [asking, setAsking] = useState(false);
   const save = useAction();
   const grid = useRef<HTMLDivElement>(null);
+  const clipEvent = useRef(false);
 
   // Grid filters (search, a shift on any day) and the rows ticked for a bulk change.
   const [gq, setGq] = useState("");
@@ -104,22 +111,30 @@ export default function Roster() {
   const rows = gf.filtered;
   const [empMenu, setEmpMenu] = useState<DOMRect | null>(null);
 
+  // OR-05: dates before today stay as they are unless Settings → Organisation allows past changes.
+  const pastOk = !!view.data?.past_changes;
+  const todayIs = view.data?.today ?? today();
+  const locked = (c: number) => !pastOk && days[c] < todayIs;
+  const [note, setNote] = useState("");
   const saved = (r: number, c: number) => valueOf(rows[r]?.entries[days[c]]);
   const current = (r: number, c: number): Value => {
     const k = key(rows[r].employee.id, days[c]);
     return k in pending ? pending[k] : saved(r, c);
   };
-  const set = (cells: [number, number, Value][]) =>
+  const set = (cells: [number, number, Value][]) => {
+    const past = cells.filter(([, c]) => days[c] && locked(c)).length;
+    setNote(past ? `${past} past day${past === 1 ? "" : "s"} left as they are: shifts can't be assigned to past dates. An admin can allow it in Settings → Organisation.` : "");
     setPending((p) => {
       const n = { ...p };
       for (const [r, c, v] of cells) {
-        if (!rows[r] || !days[c]) continue;
+        if (!rows[r] || !days[c] || locked(c)) continue;
         const k = key(rows[r].employee.id, days[c]);
         if (same(v, saved(r, c))) delete n[k];
         else n[k] = v;
       }
       return n;
     });
+  };
 
   // The selection: the rectangle between the anchor and the focus.
   const box = anchor && focus ? { r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) } : null;
@@ -169,20 +184,49 @@ export default function Roster() {
   }, [dirty]);
 
   const label = (v: Value) => (!v ? "" : "off" in v ? "Week off" : byId[v.shift_id]?.code ?? "?");
-  const copy = () => {
+  // Copy puts the block on the clipboard as text (shift codes, tab separated), so it pastes into another week,
+  // another screen or Excel; a cell showing the default shift copies as that shift.
+  const shown = (r: number, c: number): Value => {
+    const v = current(r, c);
+    if (v) return v;
+    const e = rows[r]?.entries[days[c]];
+    return e?.source === "default" && e.shift_id ? { shift_id: e.shift_id } : null;
+  };
+  const copy = (data?: DataTransfer | null) => {
     if (!box) return;
     const out: Value[][] = [];
-    for (let r = box.r0; r <= box.r1; r++) { const line: Value[] = []; for (let c = box.c0; c <= box.c1; c++) line.push(current(r, c)); out.push(line); }
+    for (let r = box.r0; r <= box.r1; r++) { const line: Value[] = []; for (let c = box.c0; c <= box.c1; c++) line.push(shown(r, c)); out.push(line); }
     setClip(out);
-    navigator.clipboard?.writeText(out.map((l) => l.map(label).join("\t")).join("\n")).catch(() => {});
+    const text = out.map((l) => l.map(label).join("\t")).join("\n");
+    if (data) data.setData("text/plain", text);
+    else navigator.clipboard?.writeText(text).catch(() => {});
+    setNote(`${out.length * out[0].length} cell${out.length * out[0].length === 1 ? "" : "s"} copied. Select where to paste and press Ctrl + V.`);
+  };
+  // Text from the clipboard → cells: a shift code, "Week off" / "WO" / "Off"; an empty or unknown cell is skipped (undefined).
+  const fromText = (text: string): (Value | undefined)[][] => {
+    const byCode = Object.fromEntries(list.map((s) => [s.code.toLowerCase(), s.id]));
+    return text.replace(/\r/g, "").replace(/\n$/, "").split("\n").map((line) => line.split("\t").map((t) => {
+      const k = t.trim().toLowerCase().split(" ")[0];
+      if (!k) return undefined;
+      if (["week", "wo", "off", "weekoff"].includes(k)) return { off: true } as Value;
+      return byCode[k] ? { shift_id: byCode[k] } : undefined;
+    }));
   };
   // Paste: one copied cell fills the selection; a block lands at the selection's top-left (tiled over a bigger selection).
-  const paste = () => {
-    if (!box || !clip?.length) return;
-    const h = clip.length, w = clip[0].length;
+  const paste = (text?: string) => {
+    if (!box) return;
+    const ours = clip && text !== undefined && text.trim() === clip.map((l) => l.map(label).join("\t")).join("\n").trim();
+    const block: (Value | undefined)[][] | null = text !== undefined && !ours ? fromText(text) : clip;
+    if (!block?.length || !block[0].length) return;
+    const clip2 = block;
+    const h = clip2.length, w = clip2[0].length;
     const rs = Math.max(h, box.r1 - box.r0 + 1), cs = Math.max(w, box.c1 - box.c0 + 1);
     const out: [number, number, Value][] = [];
-    for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) out.push([box.r0 + i, box.c0 + j, clip[i % h][j % w]]);
+    for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) {
+      const v = clip2[i % h][j % w];
+      if (v !== undefined) out.push([box.r0 + i, box.c0 + j, v]);
+    }
+    if (!out.length) { setNote("Nothing to paste: use shift codes such as GEN, or Week off."); return; }
     set(out);
     setFocus({ r: Math.min(rows.length - 1, box.r0 + rs - 1), c: Math.min(days.length - 1, box.c0 + cs - 1) });
   };
@@ -203,9 +247,17 @@ export default function Roster() {
     const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Tab: [0, e.shiftKey ? -1 : 1] };
     if (arrows[e.key]) { e.preventDefault(); move(...arrows[e.key], e.shiftKey && e.key !== "Tab"); }
     else if (ctrl && e.key.toLowerCase() === "a") { e.preventDefault(); setAnchor({ r: 0, c: 0 }); setFocus({ r: rows.length - 1, c: days.length - 1 }); }
-    else if (ctrl && e.key.toLowerCase() === "c") { e.preventDefault(); copy(); }
-    else if (ctrl && e.key.toLowerCase() === "x") { e.preventDefault(); copy(); fill(null); }
-    else if (ctrl && e.key.toLowerCase() === "v") { e.preventDefault(); paste(); }
+    // Ctrl + C / X / V: the browser's copy, cut and paste events (below) carry the clipboard text; where a browser
+    // doesn't fire them on the grid, the shortcut does the same with the grid's own copy a moment later.
+    else if (ctrl && ["c", "x", "v"].includes(e.key.toLowerCase())) {
+      const k = e.key.toLowerCase();
+      clipEvent.current = false;
+      setTimeout(() => {
+        if (clipEvent.current) return;
+        if (k === "v") paste();
+        else { copy(); if (k === "x") fill(null); }
+      }, 60);
+    }
     else if (ctrl && e.key.toLowerCase() === "z") { e.preventDefault(); setPending({}); }
     else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); fill(null); }
     else if ((e.key === "Enter" || e.key === "F2") && focus) { e.preventDefault(); openEditor(focus.r, focus.c); }
@@ -257,8 +309,9 @@ export default function Roster() {
           <>
             <Button icon="content_copy" disabled={!!dirty} onClick={() => setDialog("copy")}>Copy week</Button>
             <Button icon="autorenew" disabled={!!dirty} onClick={() => setDialog("rotation")}>Rotation</Button>
-            {!!dirty && <Button icon="undo" onClick={() => setPending({})}>Discard</Button>}
-            <Button kind="main" icon="save" disabled={!dirty || save.busy} onClick={() => (clears.length ? setAsking(true) : commit())}>
+            {/* Always shown, so the toolbar keeps its size and the grid doesn't move under the pointer. */}
+            <Button icon="undo" disabled={!dirty} onClick={() => setPending({})}>Discard</Button>
+            <Button kind="main" icon="save" style={{ minWidth: 180 }} disabled={!dirty || save.busy} onClick={() => (clears.length ? setAsking(true) : commit())}>
               {save.busy ? "Saving…" : dirty ? `Save ${dirty} change${dirty === 1 ? "" : "s"}` : "Save"}
             </Button>
           </>
@@ -266,8 +319,8 @@ export default function Roster() {
       </PageHead>
       <TabTools>
         <Field label="View">
-          <Select value={mode} onChange={(v) => { if (dirty) return; setMode((v || "grid") as "grid" | "list"); setCursor(undefined); }}
-            options={[{ value: "grid", label: "Grid (2 weeks)" }, { value: "list", label: "Dropdown (date range)" }]} />
+          <Select value={mode} onChange={(v) => { if (dirty) return; setMode((v || "grid") as "grid" | "list" | "week"); setCursor(undefined); }}
+            options={[{ value: "grid", label: "Grid (2 weeks)" }, { value: "list", label: "Dropdown (date range)" }, { value: "week", label: "Week pattern (Mon–Sun)" }]} />
         </Field>
         {mode === "grid" ? (
           <Field label="From">
@@ -281,7 +334,9 @@ export default function Roster() {
         ) : (
           <>
             <Field label="Start date"><DateInput value={dr.draft.from} onChange={(e) => dr.setDraft({ ...dr.draft, from: e.target.value })} /></Field>
-            <Field label="End date (≤ 62 days)"><DateInput value={dr.draft.to} min={dr.draft.from} max={addDays(dr.draft.from, 61)} onChange={(e) => dr.setDraft({ ...dr.draft, to: e.target.value })} /></Field>
+            <Field label="End date (empty = new default)">
+              <DateInput value={dr.draft.to} min={dr.draft.from} max={addDays(dr.draft.from, 61)} onChange={(e) => dr.setDraft({ ...dr.draft, to: e.target.value })} />
+            </Field>
           </>
         )}
         <Field label="Branch"><Select value={dr.draft.branch} onChange={(v) => dr.setDraft({ ...dr.draft, branch: v })} options={branches.options} placeholder="Any" /></Field>
@@ -290,8 +345,11 @@ export default function Roster() {
       </TabTools>
       <Outcome value={outcome} />
       <ErrorBox error={view.error || save.error} />
-      {mode === "list" ? (
-        <RangeList rows={view.data?.rows} days={days} shifts={list} manage={manage} label={(id) => byId[id] ? `${byId[id].code} ${time(id)}` : "Shift"}
+      {mode === "week" ? (
+        <WeekPattern rows={view.data?.rows} from={from} to={to} shifts={list} manage={manage} pastOk={pastOk}
+          onDone={(o) => { setOutcome(o); view.reload(); }} />
+      ) : mode === "list" ? (
+        <RangeList rows={view.data?.rows} days={days} openEnded={!to} shifts={list} manage={manage} pastOk={pastOk} label={(id) => byId[id] ? `${byId[id].code} ${time(id)}` : "Shift"}
           onDone={(o) => { setOutcome(o); view.reload(); }} />
       ) : (
       <Card pad={false}>
@@ -326,7 +384,10 @@ export default function Roster() {
         {!view.data ? (
           <Loading />
         ) : (
-          <div className="table-wrap xl-wrap" ref={grid} tabIndex={0} onKeyDown={keys}>
+          <div className="table-wrap xl-wrap" ref={grid} tabIndex={0} onKeyDown={keys}
+            onCopy={(e) => { if (!manage || editor || !box) return; clipEvent.current = true; e.preventDefault(); copy(e.clipboardData); }}
+            onCut={(e) => { if (!manage || editor || !box) return; clipEvent.current = true; e.preventDefault(); copy(e.clipboardData); fill(null); }}
+            onPaste={(e) => { if (!manage || editor || !box) return; clipEvent.current = true; e.preventDefault(); paste(e.clipboardData.getData("text/plain")); }}>
             <table className="xl">
               <thead>
                 <tr>
@@ -375,7 +436,7 @@ export default function Roster() {
                         <td
                           key={d}
                           data-cell={`${r}-${c}`}
-                          className={["xl-cell", sel && "sel", edge, focus?.r === r && focus?.c === c && "focus", changed && "changed"].filter(Boolean).join(" ")}
+                          className={["xl-cell", sel && "sel", edge, focus?.r === r && focus?.c === c && "focus", changed && "changed", locked(c) && "past"].filter(Boolean).join(" ")}
                           title={[e?.holiday && `${e.holiday.name} (${e.holiday.kind})`, def && "Default shift (not rostered)", changed && "Not saved yet"].filter(Boolean).join(" · ") || undefined}
                           onMouseDown={manage ? (ev) => {
                             if (ev.button !== 0) return;
@@ -435,7 +496,9 @@ export default function Roster() {
           <span><kbd>Shift + click</kbd> Extend</span>
           <span><kbd>Double click</kbd> Assign</span>
           <span><kbd>Ctrl + A</kbd> Select all</span>
+          <span><kbd>Ctrl + C</kbd> / <kbd>Ctrl + V</kbd> Copy, paste</span>
           <span><kbd>Esc</kbd> Cancel</span>
+          {note && <span className="xl-note">{note}</span>}
           <button className="icon-btn" aria-label="Clear selection" onClick={() => { setAnchor(null); setFocus(null); }}><Icon name="close" /></button>
         </div>
       )}
@@ -479,8 +542,127 @@ type Opt = { value: string; label: string };
 
 /** Dropdown view: one shift (or weekly off) per employee for the whole range; weekly offs can be kept.
  *  Column filters and search narrow the list; tick employees (or all shown) to set them in one go. */
-function RangeList({ rows, days, shifts, manage, label, onDone }: {
-  rows?: Row[]; days: string[]; shifts: ShiftItem[]; manage: boolean; label: (id: string) => string; onDone: (o: any) => void;
+/** No end date: a dated change of each employee's default shift (or shift per weekday) from `from`, one call each. */
+async function defaults(rows: Row[] | undefined, changes: [string, Record<string, unknown>][], from: string, reason: string) {
+  const total = { applied: 0, unchanged: 0, failed: [] as { employee_id: string; work_date: string; code: string; message: string }[] };
+  for (const [id, body] of changes) {
+    const r = rows?.find((x) => x.employee.id === id);
+    try {
+      await api(`/attendance/employees/${id}/shifts`, { method: "PUT", body: { effective_from: from, reason, ...body }, version: r?.employee.version });
+      total.applied += 1;
+    } catch (e: any) {
+      if (e?.code === "no_change") total.unchanged += 1;
+      else total.failed.push({ employee_id: id, work_date: from, code: e?.code ?? "failed", message: `${r?.employee.full_name ?? ""}: ${e?.detail ?? e?.message ?? "not saved"}` });
+    }
+  }
+  return total;
+}
+
+const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** Week pattern: a shift for each weekday per employee. With an end date it rosters those days; without one it
+ *  becomes the employee's shift per weekday from the start date (an empty day uses the default shift). */
+function WeekPattern({ rows, from, to, shifts, manage, pastOk, onDone }: {
+  rows?: Row[]; from: string; to: string; shifts: ShiftItem[]; manage: boolean; pastOk: boolean; onDone: (o: any) => void;
+}) {
+  const [pick, setPick] = useState<Record<string, string[]>>({});
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [bulk, setBulk] = useState<string[]>(Array(7).fill(""));
+  const [keepOffs, setKeepOffs] = useState(true);
+  const shown = useRef<Row[]>([]);
+  const act = useAction();
+  const code = (id?: string | null) => shifts.find((s) => s.id === id)?.code ?? "";
+  const opts = (def?: string | null) => [
+    { value: "default", label: def ? `Default (${code(def)})` : "Default shift" },
+    ...shifts.map((s) => ({ value: s.id, label: `${s.code}${s.current ? ` · ${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)}` : ""}` })),
+  ];
+  const now = (r: Row) => pick[r.employee.id] ?? (r.employee.weekday_shift_ids ?? Array(7).fill(null)).map((x) => x ?? "");
+  const setDay = (r: Row, i: number, v: string) => setPick((p) => { const w = [...now(r)]; w[i] = v === "default" ? "" : v; return { ...p, [r.employee.id]: w }; });
+  const changed = Object.keys(pick);
+  const allShown = shown.current.length > 0 && shown.current.every((r) => sel.has(r.employee.id));
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const setSelected = () => {
+    setPick((p) => ({ ...p, ...Object.fromEntries([...sel].map((id) => [id, [...bulk]])) }));
+    setSel(new Set());
+  };
+  const apply = () =>
+    act.run(async () => {
+      if (!to) return defaults(rows, changed.map((id) => [id, { weekday_shift_ids: pick[id].map((v) => v || null) }]), from, "Shift per weekday from the roster");
+      const entries = changed.flatMap((employee_id) => {
+        const r = rows?.find((x) => x.employee.id === employee_id);
+        return dates(from, to).flatMap((d) => {
+          const v = pick[employee_id][(new Date(d + "T00:00:00").getDay() + 6) % 7];
+          if (!v || (keepOffs && r?.entries[d]?.is_weekly_off) || (!pastOk && d < today())) return [];
+          return [{ employee_id, work_date: d, shift_id: v, is_weekly_off: false }];
+        });
+      });
+      const total = { applied: 0, unchanged: 0, failed: [] as any[] };
+      for (let i = 0; i < entries.length; i += 2000) {
+        const r = await api<any>("/attendance/roster", { method: "PUT", body: { entries: entries.slice(i, i + 2000) } });
+        total.applied += r.applied ?? 0; total.unchanged += r.unchanged ?? 0; total.failed.push(...(r.failed ?? []));
+      }
+      return total;
+    }).then((r) => { if (r) { setPick({}); onDone(r); } });
+  return (
+    <Card pad={false} title={to ? `Week pattern, ${fmtDay(from)} to ${fmtDay(to, true)}` : `Week pattern from ${fmtDay(from, true)} (no end date)`}
+      actions={manage && (
+        <span className="row">
+          {to && <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={keepOffs} onChange={(e) => setKeepOffs(e.target.checked)} /> Keep weekly offs</label>}
+          <Button icon="undo" disabled={!changed.length} onClick={() => setPick({})}>Discard</Button>
+          <Button kind="main" icon="save" disabled={!changed.length || act.busy} onClick={apply}>{act.busy ? "Saving…" : `Apply to ${changed.length} employee${changed.length === 1 ? "" : "s"}`}</Button>
+        </span>
+      )}>
+      <ErrorBox error={act.error} />
+      <p className="muted small" style={{ padding: "10px 16px 0", margin: 0 }}>
+        Pick a shift for each day of the week, for people whose shift changes by the day.{" "}
+        {to ? "Each day from the start to the end date is rostered with that weekday's shift; a day left on Default is not changed."
+          : "No end date: the pattern becomes each person's shift from the start date onwards, until it is changed. A day left on Default uses their default shift. Days already rostered keep their roster."}
+      </p>
+      {manage && sel.size > 0 && (
+        <div className="row" style={{ padding: "10px 16px", gap: 8, borderBottom: "1px solid var(--border)", flexWrap: "wrap" }}>
+          <b className="small">{sel.size} selected</b>
+          {WEEK.map((w, i) => (
+            <div key={w} style={{ width: 130 }} title={w}>
+              <Select value={bulk[i] || "default"} onChange={(v) => setBulk((b) => { const n = [...b]; n[i] = v === "default" ? "" : v; return n; })} options={opts().map((o) => (o.value === "default" ? { ...o, label: `${w}: Default` } : { ...o, label: `${w}: ${o.label}` }))} />
+            </div>
+          ))}
+          <Button kind="main" onClick={setSelected}>Set for selected</Button>
+          <Button kind="link" onClick={() => setSel(new Set())}>Clear selection</Button>
+        </div>
+      )}
+      <Table
+        rows={rows}
+        shownRef={shown}
+        name="Week pattern"
+        empty="No employees match."
+        cols={[
+          ...(manage ? [{
+            h: <input type="checkbox" aria-label="Select all shown" checked={allShown} onChange={() => setSel(allShown ? new Set() : new Set(shown.current.map((r) => r.employee.id)))} />,
+            tight: true,
+            c: (r: Row) => <input type="checkbox" aria-label={`Select ${r.employee.full_name}`} checked={sel.has(r.employee.id)} onChange={() => toggle(r.employee.id)} />,
+          }] : []),
+          { h: "Employee", c: (r: Row) => <span><b>{r.employee.full_name}</b><br /><span className="muted small">{r.employee.employee_code}</span></span> },
+          ...WEEK.map((w, i) => ({
+            h: w,
+            w: "130px",
+            c: (r: Row) => {
+              const v = now(r)[i];
+              const edited = pick[r.employee.id] && v !== ((r.employee.weekday_shift_ids ?? [])[i] ?? "");
+              return manage ? (
+                <div className={edited ? "wk-edited" : undefined}>
+                  <Select value={v || "default"} onChange={(x) => setDay(r, i, x)} options={opts(r.employee.default_shift_id)} />
+                </div>
+              ) : <span className="small">{code(v || r.employee.default_shift_id) || "–"}</span>;
+            },
+          })),
+        ]}
+      />
+    </Card>
+  );
+}
+
+function RangeList({ rows, days, openEnded, shifts, manage, pastOk, label, onDone }: {
+  rows?: Row[]; days: string[]; openEnded: boolean; shifts: ShiftItem[]; manage: boolean; pastOk: boolean; label: (id: string) => string; onDone: (o: any) => void;
 }) {
   const [pick, setPick] = useState<Record<string, string>>({});
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -488,7 +670,9 @@ function RangeList({ rows, days, shifts, manage, label, onDone }: {
   const [keepOffs, setKeepOffs] = useState(true);
   const shown = useRef<Row[]>([]);
   const act = useAction();
-  const options = [...shifts.map((s) => ({ value: s.id, label: `${s.code} · ${s.name}${s.current ? ` (${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)})` : ""}` })), { value: "off", label: "Week off" }];
+  // With no end date the choice becomes the employee's default shift from the start date, so "Week off" isn't offered.
+  const options = [...shifts.map((s) => ({ value: s.id, label: `${s.code} · ${s.name}${s.current ? ` (${hhmm(s.current.start_time)}–${hhmm(s.current.end_time)})` : ""}` })),
+    ...(openEnded ? [] : [{ value: "off", label: "Week off" }])];
   const optLabel = (v: string) => options.find((o) => o.value === v)?.label ?? "";
   const summary = (r: Row) => {
     const n: Record<string, number> = {};
@@ -509,10 +693,11 @@ function RangeList({ rows, days, shifts, manage, label, onDone }: {
   };
   const apply = () =>
     act.run(async () => {
+      if (openEnded) return defaults(rows, picked.map(([id, v]) => [id, { default_shift_id: v }]), days[0], "New default shift from the roster");
       const entries = picked.flatMap(([employee_id, v]) => {
         const r = rows?.find((x) => x.employee.id === employee_id);
         return days
-          .filter((d) => !(keepOffs && v !== "off" && r?.entries[d]?.is_weekly_off))
+          .filter((d) => !(keepOffs && v !== "off" && r?.entries[d]?.is_weekly_off) && (pastOk || d >= today()))
           .map((work_date) => ({ employee_id, work_date, shift_id: v === "off" ? null : v, is_weekly_off: v === "off" }));
       });
       const total = { applied: 0, unchanged: 0, failed: [] as any[] };
@@ -527,15 +712,20 @@ function RangeList({ rows, days, shifts, manage, label, onDone }: {
       onDone(r);
     });
   return (
-    <Card pad={false} title={`${days.length} days: ${days[0]} to ${days[days.length - 1]}`}
+    <Card pad={false} title={openEnded ? `New default shift from ${fmtDay(days[0], true)} (no end date)` : `${days.length} days: ${days[0]} to ${days[days.length - 1]}`}
       actions={manage && (
         <span className="row">
-          <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={keepOffs} onChange={(e) => setKeepOffs(e.target.checked)} /> Keep weekly offs</label>
-          {picked.length > 0 && <Button icon="undo" onClick={() => setPick({})}>Discard</Button>}
+          {!openEnded && <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={keepOffs} onChange={(e) => setKeepOffs(e.target.checked)} /> Keep weekly offs</label>}
+          <Button icon="undo" disabled={!picked.length} onClick={() => setPick({})}>Discard</Button>
           <Button kind="main" icon="save" disabled={!picked.length || act.busy} onClick={apply}>{act.busy ? "Saving…" : `Apply to ${picked.length} employee${picked.length === 1 ? "" : "s"}`}</Button>
         </span>
       )}>
       <ErrorBox error={act.error} />
+      {openEnded && (
+        <p className="muted small" style={{ padding: "10px 16px 0" }}>
+          No end date: the shift you choose becomes each person&apos;s default shift from {fmtDay(days[0], true)} onwards. Days already rostered keep their roster.
+        </p>
+      )}
       {manage && sel.size > 0 && (
         <div className="row" style={{ padding: "10px 16px", gap: 10, borderBottom: "1px solid var(--border)" }}>
           <b className="small">{sel.size} selected</b>

@@ -164,7 +164,10 @@ pub(crate) async fn load_employee(tx: &mut Tx, id: Uuid, as_of: NaiveDate) -> Ap
           'contractor', (SELECT jsonb_build_object('id', c.id, 'code', c.code, 'name', c.name) FROM app.contractors c WHERE c.id = jv.contractor_id),
           'reporting_manager', (SELECT jsonb_build_object('id', m.id, 'employee_code', m.employee_code, 'full_name', m.full_name) FROM app.employees m WHERE m.id = jv.reporting_manager_id),
           'payroll_group', (SELECT jsonb_build_object('id', g.id, 'name', g.name) FROM app.payroll_groups g WHERE g.id = jv.payroll_group_id),
-          'enrolment_id', jv.enrolment_id) END,
+          'enrolment_id', jv.enrolment_id,
+          -- Shift mapping today (R7): default, allowed, and per weekday (Monday first).
+          'default_shift_id', jv.default_shift_id, 'weekday_shift_ids', to_jsonb(jv.weekday_shift_ids),
+          'allowed_shift_ids', coalesce((SELECT jsonb_agg(sh.shift_id) FROM app.job_version_allowed_shifts sh WHERE sh.job_version_id = jv.id), '[]'::jsonb)) END,
       'enrolment_status', e.enrolment_status, 'portal_access', e.portal_access,
       'custom_fields', coalesce((SELECT jsonb_object_agg(v.field_id, coalesce(to_jsonb(v.value_text), to_jsonb(v.value_number),
               to_jsonb(v.value_date), to_jsonb(v.value_bool), to_jsonb(v.value_options)))

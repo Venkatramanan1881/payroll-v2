@@ -1547,6 +1547,10 @@ Live since 17 December 2026 at payroll.probeyond.in for the first clients, with 
 - Permissions: the policy editor has the permission count per month (PM-06, calendar month) and the longest permission (PM-04, default 60 minutes), shown with the codes PM-01 and PM-02. The other PM settings come later.
 - Leave: approvals, balances, credits (grant, accrual and earned by days worked), joiner credit and adjustments are built. Year-end carry forward and encashment are set per type and run with payroll (version 2).
 - English only so far (UM-R4).
+- Shifts on past dates (OR-05, off by default): roster changes, cleared days and default-shift changes dated before today are refused unless the organisation allows them, for re-running attendance after a correction.
+- Shift by weekday: an employee's usual shift can differ by day of the week (Monday to Sunday), set on the employee or in the roster's "Week pattern (Mon–Sun)" view. A roster entry still wins on its date. In the roster's list view, leaving the end date empty makes the chosen shift the employee's new usual shift.
+- A day with no punch and no leave is Absent at once (UA-01). Leave applied later still replaces it.
+- Leave encashment can be paid out every week, month, quarter or year (LM-06b). Each period's balance, up to the most allowed each time, is posted for payroll the night after the period ends.
 
 
 END OF DOCUMENT

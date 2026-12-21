@@ -182,3 +182,5 @@ Reused from Package 1 with the same meaning: `code_in_use`, `name_in_use`, `not_
 | `period_not_ended` | 409 | The period hasn't ended yet |
 | `wrong_state` | 409 | The lock unit isn't in a state this action applies to |
 | `period_not_locked` | 409 | Payroll input needs a locked period |
+| `past_date` | 422 | A shift or roster change is dated before today and the organisation does not allow past changes (OR-05) |
+| `unknown_format` | 422 | An attendance file's layout is not recognised (PC-R18) |

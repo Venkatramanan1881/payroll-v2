@@ -1,5 +1,6 @@
 # API Contracts — Package 2: Attendance (v1)
 
+Revision 3 · 21 December 2026 (BRD v0.17): R1, R2, R3, R7, P10 and the shift break note changed as built (weekday shifts, OR-05, open-ended changes, import layouts, flexible break window). Written after release.
 Revision 2 · 21 December 2026: §7.1 daily review and §7.2 shop open and close added as built; J-AT1 retired (no daily finalisation, BRD v0.16 RV-R1); the day `state` is open or locked.
 Phase 4 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 4 on 24 November 2026** (APQ-01 to 06 and migration 0017 accepted as proposed).
 Inputs: AT-attendance stories (Gate 1), DOMAIN_MODEL-attendance / STATE_MACHINES-attendance / PERMISSION_MATRIX Package 2 (Gate 2), DATA_MODEL-attendance and migrations 0012–0016 (Gate 3), BRD v0.14, TSD v0.8.
@@ -103,13 +104,17 @@ A unit with no stored row is shown as `open`, `id: null`, `version: 0`. The firs
 | BT4 | `POST /break-templates/{id}/deactivate` · `/activate` | `attendance.shift.manage` | `{reason}` | | If-Match · audit. A deactivated template can't be attached to a new shift version |
 
 **Half-day sessions (SH-11).** SH2 / version create also take `half_sessions?: [session 1, session 2]`, fixed shifts only; each `{start, end, break_kind: none|fixed|flexible, break_minutes, break_start?, break_end?}` (fixed: the window, minutes = its length; flexible: minutes only; none: 0). Sessions in order, inside the shift; when set they replace `half_day_point`. Engine: half-day leave → the other session's start, end, break and hours (length − break) are the day's; no leave and one whole session punched (within grace) → half day, cut 0.5, no late/early mark against the full shift. Errors on `half_sessions` / `half_sessions[0|1]` (422).
+
+**Flexible break window (BK-04, 21 December 2026).** In `day_break` and in `half_sessions`, a `flexible` break may now carry `break_start` and `break_end` (both or neither): the window it must be taken in, inside the shift or session and at least `break_minutes` long; otherwise 422 on `day_break` / `half_sessions[n]`. A break outside the window flags the day (BK-07).
 | R1 | `GET /roster` | `attendance.roster.view` · employee-view per row | `?from=&to=&branch_id=&department_id=&employee_id=` → `{days: [dates], rows: [{employee, entries: {"2026-11-24": {shift_id, code, is_weekly_off, source, holiday?}}}]}` | | Resolved view: roster entry, else default shift, else nothing; holidays and approved optional picks marked |
+
+**R1–R3 additions (21 December 2026).** R1 also returns `past_changes` (OR-05) and `today` (the organisation's date), and each row's `employee` carries `version` (for R7's If-Match), `default_shift_id` and `weekday_shift_ids`; a default entry is the weekday shift where one is set (BR-AT-30). R2 fails entries dated before today with code `past_date` unless OR-05 is on; R3 refuses a `from` before today the same way (422 `past_date`).
 | R2 | `PUT /roster` | `attendance.roster.manage` · employee-edit per row | `{entries: [{employee_id, work_date, shift_id \| null, is_weekly_off}], reason?}` (≤ 2,000) → `{applied, unchanged, failed: [{employee_id, work_date, code}]}` | per entry: `date_locked`, `shift_inactive`, `shift_not_allowed_at_branch`, `outside_employment` | **Idem** · audit · `ScheduleChanged`. Each entry supersedes the current one; valid entries apply, failed ones are listed (AC-AT-02.2) |
 | R3 | `DELETE /roster/entries` | `attendance.roster.manage` | `{employee_id, from, to, reason}` → `{removed}` | `date_locked` | Supersedes entries back to the default shift · audit |
 | R4 | `POST /roster/copy` | `attendance.roster.manage` | `{from_range: {from, to}, to_start, employee_ids? \| branch_id? \| department_id?}` → as R2 | as R2 | **Idem**. Exited / not-yet-joined employees skipped (AC-AT-02.4) |
 | R5 | `POST /roster/rotation` | `attendance.roster.manage` | `{employee_ids, start, weeks (1–26), pattern: [shift_id \| "weekly_off" per week-slot], days_per_slot = 7, weekly_off_days?: [1–7]}` → as R2 | as R2 | **Idem** (AC-AT-02.5) |
 | R6 | `POST /roster-imports`, `GET /roster-imports[/{id}[/errors]]`, `GET /roster-imports/template` | `attendance.roster.manage` | As Package 1 B1–B5, ≤ 5 MB, ≤ 5,000 rows | as Package 1 imports | **Idem**. Same file twice: rows already applied are skipped (AC-AT-02.3) |
-| R7 | `PUT /employees/{id}/shifts` | `attendance.roster.manage` · employee-edit | `{effective_from, default_shift_id, allowed_shift_ids: [], reason}` → job version | Package 1 E6 errors, `shift_inactive` | **If-Match** (employee). A dated job change (Package 1 E6), so history and scheduling work the same · `JobChanged` + `ScheduleChanged` |
+| R7 | `PUT /employees/{id}/shifts` | `attendance.roster.manage` · employee-edit | `{effective_from, reason, default_shift_id?: uuid \| null, allowed_shift_ids?: [], weekday_shift_ids?: [7 × uuid \| null] \| null}` → job version. Only the fields sent change; at least one is required. `weekday_shift_ids`: Monday first, `null` element = usual shift that day; seven nulls or `null` = no pattern (SH-R7) | Package 1 E6 errors, `shift_inactive`, `required` (nothing sent), `invalid_value` (not 7 long), `past_date` (`effective_from` before today unless OR-05) | **If-Match** (employee). A dated job change (Package 1 E6), so history and scheduling work the same · `JobChanged` + `ScheduleChanged` |
 | SW1 | `POST /shift-requests` | `attendance.shift_swap.request` · self | `{work_date, kind: change \| swap, shift_id?, colleague_employee_id?, reason}` → 201 | `feature_disabled` (SH-12), `date_not_future`, `shift_not_allowed`, `colleague_not_eligible` (422) | **Idem** · audit · manager and colleague told |
 | SW2 | `GET /shift-requests` | requester, or `attendance.shift_swap.approve` · employee-view | `?state=&awaiting_me=true` | | |
 | SW3 | `POST /shift-requests/{id}/approve` · `/reject {reason}` | `attendance.shift_swap.approve` · approver | → request | `not_pending`, `cannot_decide_own_request`, `date_locked` | If-Match · audit · approve writes both roster entries (source `swap` / `shift_change`) · `ScheduleChanged` |
@@ -177,6 +182,8 @@ A unit with no stored row is shown as `open`, `id: null`, `version: 0`. The firs
 | P9 | `POST /manual-punches/{id}/void` | `attendance.punch.manual` · employee-edit | `{reason}` | `already_voided` | If-Match · audit · **Adjust** |
 | P10 | `POST /punch-imports` (multipart CSV) · `POST /punch-imports/json` (`{rows: […] ≤ 5,000}`) · `GET /punch-imports[/{id}[/errors]]` | `attendance.punch.import` | Rows `{external_id, punch_time (with offset), employee_code \| (enrolment_id + device_serial), direction?, latitude?, longitude?}` → 202 `{import_id}` | `feature_disabled` (PC-01 import), file errors as Package 1 | **Idem**. Repeated `external_id` ignored (AC-AT-17.2). Processed in the background (J-AT6) |
 
+**P10 file layouts (PC-R18).** The multipart upload accepts .xlsx, .xls or .csv in any recognised layout (punch log, daily in / out, daily punches, monthly grid, Total Punches Report, eSSL daily, Petpooja shift wise, log records report date wise, template); it is converted to the row format above with `external_id` = `DEV-<code>-<yyyymmdd>-<hhmm>`. Every sheet of a workbook is read; `source` on the import says what it was read as: `{format, label, header_row, sheets, punches, employees, from, to, unmatched_branches, check}`. Unknown layout: 422 `unknown_format`.
+
 ## 6. Policy sets
 
 | # | Route | Permission · scope | Request → Response | Errors | Notes |
@@ -215,7 +222,7 @@ Built: the day result's `detail` also carries `punch_times` (`[{at: "HH:MM", dir
 | SH2 | `POST /shop/{branch_id}/close` | as SH1 | no body → `{id, branch_id, kind, work_date, recalculated}` | The web asks for a 5-second press-and-hold first (SC-R3). The day of everyone still in (SC-02 exempt) is recalculated with the closing time as their check-out; app and web check-ins are refused · audit |
 | SH3 | `POST /shop/{branch_id}/open` | as SH1 | as SH2 | Check-ins allowed again · audit |
 
-Leave routes (`/v1/leave/*`: types, requests, balances, ledger, adjustments, joiner credit, credits run) are Package 3 and listed in TSD v0.10 §7.
+Leave routes (`/v1/leave/*`: types, requests, balances, ledger, adjustments, joiner credit, credits run) are Package 3 and listed in TSD v0.11 §7. Leave types take `encash_frequency` (weekly \| monthly \| quarterly \| yearly, default yearly; forced to yearly unless `year_end` = encash; anything else 422 on `encash_frequency`).
 
 ## 8. Regularisation, corrections, waivers, outages
 

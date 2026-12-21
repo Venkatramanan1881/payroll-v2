@@ -1,6 +1,7 @@
 # Business Rules Catalogue
 
 Phase 0 artefact (SKILL.md §4). Revision 2 · 22 November 2026 · Status: **Package 1 approved at Gate 1 on 22 November 2026.** [P] rules in Package 1 are accepted as proposed.
+Revision 5 · 21 December 2026 (BRD v0.17): BR-AT-30–34, BR-EM-33 and BR-LV-01–02 added, written after the build and release of the same day.
 Revision 4 · 21 December 2026: BR-AT-24–29 added (daily review, punch cases, shop close, engine number) as built and live.
 Revision 3 · 24 November 2026: Package 2 (Attendance) rules BR-AT-01–23 added, **approved at Gate 1 on 24 November 2026** ([P] accepted as proposed). Package 1 rules unchanged.
 Sources: BRD v0.10, TSD v0.4. The fixed rules BR-01 to BR-15 stay in BRD §12; this catalogue adds module rules and cites those where they apply.
@@ -50,6 +51,7 @@ Tags: **[C]** confirmed from BRD v0.10 or a decision · **[P]** proposed, needs 
 | BR-EM-30 | Status moves are limited to those listed in EM-R5; Exited is final for that employment. An approved future status change can be cancelled before it starts by the Org Admin or an HR Manager, with a reason. | EM-R5 | C | API |
 | BR-EM-32 | Portal access is set per employee (none / employee portal), default none. An employee without portal access has no user account and no sign-in details, and cannot log in. Removing access revokes all their sessions. | EM-R15, UM-R3, DQ-09 | C | API |
 | BR-EM-31 | HR can extend probation by changing its end date, with a reason, without approval. | EM-04 | C | API |
+| BR-EM-33 | A session with no activity for 15 minutes in every open tab is signed out in the browser. A sign-in lasts at most 30 days whatever the activity. | UM-R6 | C | Web (idle) + API (session expiry) |
 | BR-EM-24 | A device enrolment ID belongs to one current employee in the organisation, and is freed on exit. | PC-R3 | C | DB |
 | BR-EM-25 | Two users saving the same employee: the second save is refused as a conflict, never silently overwritten. | SKILL Ph6 | P | API |
 | BR-EM-26 | Contract employees need a contractor only when EM-11 = yes (default no). | EM-11 | C | API |
@@ -94,4 +96,18 @@ Sources: BRD v0.13, `../Payroll-App-Issue-Resolutions-v0.2.md` (DEC-01–51). St
 | BR-AT-27 | More punches than 2 + 2 × allowed breaks (after repeat punches merge) is flagged as extra breaks. Break time over the allowance is always flagged, even when deducted. | PR-07, BK-06 | C | API (engine) |
 | BR-AT-28 | Shop closed needs a press-and-hold of more than 5 seconds every time; there is no one-click close. | SC-R3 | C | Web |
 | BR-AT-29 | A rule change that alters results bumps the engine number in the day's input fingerprint, so existing open days are rewritten on their next recalculation. | TSD 5.2 | C | API |
+| BR-AT-30 | The shift for a date is chosen in this order: the roster entry for that date; else the employee's weekday shift for that day of the week; else their usual shift. | SH-R7 | C | API + DB (`app.job_shift`) |
+| BR-AT-31 | Unless OR-05 is on, no roster entry, cleared roster day or usual-shift change may be dated before today (the organisation's date). | OR-05 | C | API |
+| BR-AT-32 | A working day with no punch and no leave is Absent at once. Leave approved within UA-01 days replaces it. | UA-01 (21 Dec 2026) | C | API (engine) |
+| BR-AT-33 | A flexible break's window, when set, lies inside the shift or session and is at least as long as the break. A break taken outside it is flagged (BK-07). | BK-04, BK-07 | C | API + engine |
+| BR-AT-34 | An imported punch is identified by employee code and minute (DEV-<code>-<date>-<time>); uploading the same punches again, in any layout or sheet, adds none. | PC-R18, AC-AT-17.2 | C | API + DB (unique external id) |
+
+---
+
+## Leave (BR-LV)
+
+| Rule | Statement | Source | Tag | Enforced in |
+|---|---|---|---|---|
+| BR-LV-01 | Encashment frequency is weekly, monthly, quarterly or yearly, and only types whose year end is encash may be other than yearly. | LM-06b | C | API + DB (check) |
+| BR-LV-02 | Each employee, leave type and period is paid out at most once, for at most the encashment maximum, never below zero. | LM-06b, LM-33 | C | API + DB (unique ledger entry) |
 

@@ -1,5 +1,6 @@
 # Data Model — Package 2: Attendance
 
+Revision 3 · 21 December 2026 (BRD v0.17): migration 0038 in §7; weekday shifts in §3.
 Revision 2 · 21 December 2026: migrations 0021–0037 listed in §7; the finalise index is no longer used.
 Phase 3 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 3 on 24 November 2026** (proposals DBQ-AT-01 to 04 accepted).
 Inputs: DOMAIN_MODEL-attendance.md, STATE_MACHINES-attendance.md, PERMISSION_MATRIX.md (approved at Gate 2), BUSINESS_RULES.md (BR-AT), BRD v0.14, TSD v0.8.
@@ -91,6 +92,7 @@ DB = enforced by the database. API = enforced by the Rust API (with tests).
 | Period settings | `period_settings_versions` | Same |
 | Assignments | `policy_assignments.valid` (daterange) | Active row containing D |
 | Default shift, allowed shifts, override | `employee_job_versions` (Package 1 timeline) | Active job version containing D |
+| Weekday shift (0038) | `employee_job_versions.weekday_shift_ids` | Active job version containing D; the element for D's ISO weekday, else the default shift; a roster entry on D wins (BR-AT-30) |
 | Roster | `roster_entries` | Current row for (employee, D) |
 | Fences | `geo_fence_versions` | Latest `valid_from` ≤ punch time |
 | Day result | `day_results` | `is_current`; "as known on K" = latest version with `calculated_at` ≤ K |
@@ -155,6 +157,7 @@ Dates are in the master branch's time zone on that date (DEC-50); timestamps are
 | 0035 | vendor_org_activity | `app.org_activity()` for the vendor dashboard (counts only) |
 | 0036 | org_backups | Permission `org.backup.download` |
 | 0037 | review_flagged | Review outcome `flagged` |
+| 0038 | weekday_shifts_encash_frequency | `employee_job_versions.weekday_shift_ids` (uuid[7], Monday first, NULL = none; SH-R7) and `app.job_shift(weekday_ids, default_id, date)`, which every schedule query uses for the shift of a date (BR-AT-30); `leave_types.encash_frequency` (weekly / monthly / quarterly / yearly, default yearly; LM-06b) |
 
 Each has a `.down.sql` (development databases only; 0016 down deletes policy sets and attendance permissions). `.gitattributes` pins migration line endings so checksums match the live database.
 

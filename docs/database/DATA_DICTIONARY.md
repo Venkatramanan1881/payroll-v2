@@ -2,6 +2,7 @@
 
 Phase 3 artefact, companion to [DATA_MODEL.md](DATA_MODEL.md). Status: **Approved at Gate 3, 22 November 2026.**
 Written from the migrations in `backend/crates/db/migrations/` (0001–0007). If this page and a migration disagree, the migration is the source and this page is fixed.
+Note · 21 December 2026: `employee_job_versions` shows the shift columns added by 0012, 0014 and 0038. Attendance and leave tables are described in DATA_MODEL-attendance.md §7 and the migrations; a leave data dictionary is still to be written.
 
 ## How to read this
 
@@ -269,6 +270,9 @@ Lifecycle: **Open → Closed** (SM-5). Opened at create or rejoin; closed when t
 | reporting_manager_id | uuid | | FK → employees; ≠ employee_id |
 | payroll_group_id | uuid | NN | FK → payroll_groups (RESTRICT) |
 | enrolment_id | text | | not blank |
+| default_shift_id | uuid | | FK → shifts (0012); the usual shift |
+| policy_set_id | uuid | | FK → policy_sets (0014); employee override |
+| weekday_shift_ids | uuid[] | | 0038: exactly 7 elements, Monday first; an element NULL = the usual shift that day; column NULL = no pattern (SH-R7) |
 | state | job_version_state | NN | active |
 | change_reason | text | | |
 | recorded_at | timestamptz | NN | now() |

@@ -1,5 +1,6 @@
 # User Stories and Acceptance Criteria — Package 1: Employee Master
 
+Revision note · 21 December 2026 (BRD v0.17): AC-EM-19.6 confirmed, AC-EM-19.6a (unlock), AC-EM-19.10 (idle sign-out, UM-R6) and AC-EM-02.8 added.
 Phase 0 artefact (SKILL.md §4). Revision 3 · 22 November 2026 · Status: **Approved at Gate 1 on 22 November 2026**, with proposed values EMQ-24 to EMQ-32 accepted.
 Revision 4 (BRD v0.12): mobile number mandatory; portal access per employee, default none (AC-EM-01.3, AC-EM-19.0).
 Revision 3 (Gate 2 answers, BRD v0.11): rejoin always keeps the old code, with no rejoin link (US-EM-14); contact edits need no approval (US-EM-17); approved future status changes can be cancelled (AC-EM-09.8); probation can be extended (AC-EM-12.4).
@@ -108,6 +109,7 @@ Source: EM-01, VC-R1, OR-R1.
 - **AC-EM-02.5** Given an employee transfers to another branch, then the code does not change.
 - **AC-EM-02.6** Given the running number would pass the digit count (after 9999), then one more digit is used (PBYCHN10000), and HR is warned when 90% of the range has been used. **[P]**
 - **AC-EM-02.7** The same code may exist in another organisation.
+- **AC-EM-02.8** Given a custom pattern is saved, then it applies to employees added afterwards; existing codes never change. A preview shows the next code before saving.
 
 ### US-EM-03 Mandatory fields [C]
 As an **HR Manager**, I want to choose which fields are mandatory, so that we capture what our organisation needs.
@@ -279,10 +281,12 @@ Source: UM-R3, EM-R12, MD-02, DEC-20, DEC-40.
 - **AC-EM-19.3** On first sign-in, the employee must replace the temporary PIN with their own.
 - **AC-EM-19.4** HR can reset a PIN. The old PIN stops working, all sessions are revoked, and the reset is audited.
 - **AC-EM-19.5** Where the employee has an email address, they may sign in with a one-time code sent by email (ZeptoMail).
-- **AC-EM-19.6** After 5 wrong PINs or codes, the account locks for 15 minutes. **[P]**
+- **AC-EM-19.6** After 5 wrong PINs or codes, the account locks for 15 minutes; the sign-in page says until when. **[C]**
+- **AC-EM-19.6a** Given a locked employee, when HR presses Unlock on the employee's Overview or Portal tab, then the lock and the count of wrong tries are cleared at once and the unlock is audited. Reset PIN also clears it.
 - **AC-EM-19.7** A sign-in from a new phone registers that phone and is shown to HR (device binding, DEC-20).
 - **AC-EM-19.8** If the org's plan has no mobile app (MD-02), portal access means web only.
 - **AC-EM-19.9** PINs are stored only as a hash (BR-EM-10).
+- **AC-EM-19.10** Given anyone signed in (admin, HR, manager or employee), when there is no mouse, keyboard, touch or scrolling for 15 minutes in any open tab, then they are signed out and the sign-in page says it was for inactivity (UM-R6). Activity in one tab keeps the others signed in; background updates are not activity. Given a computer that slept past 15 minutes, then the page signs out as soon as it is seen again.
 
 ### US-EM-20 Employee list, search and scope [C]
 As an **HR Manager** or **Manager**, I want to search the employee list within my access scope, so that I find people quickly and see no one else.

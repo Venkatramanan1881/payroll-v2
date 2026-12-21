@@ -1,7 +1,8 @@
 # Requirements Traceability
 
 SKILL.md §8 chain: requirement → capability → story → acceptance criteria → business rule → domain concept → state transition → DB constraint → API → implementation → test.
-Phase 0 fills the first five columns. Later phases add the rest. Revision 3 · 24 November 2026: Package 2 Phase 0 rows added. Revision 2 · sources BRD v0.10, TSD v0.4.
+Phase 0 fills the first five columns. Later phases add the rest. Revision 4 · 21 December 2026: BRD v0.17 rows added (written after the build).
+Revision 3 · 24 November 2026: Package 2 Phase 0 rows added. Revision 2 · sources BRD v0.10, TSD v0.4.
 
 ## Package 1 — Employee Master
 
@@ -111,3 +112,23 @@ Story → route coverage: `../api/API_CONTRACTS/package1-employee-master.md` §1
 | R1–R5, R10, R13, R23, R26 | 2g | US-AT-43 | AC-AT-43.1–2 | |
 | DB-R3, DB-R5, TEC-04 | 2g | US-AT-44 | AC-AT-44.1–2 | |
 | DEC-48 (monthly partitions) | all | Phase 3 database design | — | — |
+
+## Added 21 December 2026 (BRD v0.17)
+
+| BRD | Story | AC | Rules | Built in | Test |
+|---|---|---|---|---|---|
+| SH-R7 | US-AT-48 | AC-AT-48.1–5 | BR-AT-30 | migration 0038 (`weekday_shift_ids`, `app.job_shift`), `shifts.rs` R7, `roster.rs`, `days.rs`; web roster Week pattern, employee Attendance tab | staging check (week pattern saved and undone) |
+| OR-05 | US-AT-49 | AC-AT-49.1–3 | BR-AT-31 | `core/settings.rs` OR-05, `roster.rs` `refuse_past`, `shifts.rs` | staging check (refused off, allowed on) |
+| SH-R8 | US-AT-50 | AC-AT-50.1–5 | — | web shifts page, employee Attendance tab | local preview |
+| SH-R9, SH-R10 | US-AT-51 | AC-AT-51.1–4 | — | web roster page | local preview (copy, block paste, Excel paste) |
+| BK-04, BK-07 | US-AT-52 | AC-AT-52.1–3 | BR-AT-33 | `core/shifts.rs` `break_fits`, `core/day.rs` | `core` unit test; staging check |
+| PC-R18 | US-AT-17 | AC-AT-17.5–7 | BR-AT-34 | `punch_formats.rs` (`log_by_date`, `detect_book`), `imports.rs` `read_book` | `log_by_date_over_sheets`; real file on staging |
+| CON-02 | US-AT-23 | AC-AT-23.5 | — | `jobs.rs` dispatcher | production recalc after the backlog |
+| UA-01 | US-AT-30 | AC-AT-30.5 | BR-AT-32 | `core/day.rs` `absent()`, engine 5 | `core` unit test; production recalc |
+| RV | US-AT-45 | AC-AT-45.9 | — | web Daily review | local preview |
+| UM-R6 | US-EM-19 | AC-EM-19.10 | BR-EM-33 | web `lib/idle.ts` | not browser-tested |
+| AC-EM-19.6 | US-EM-19 | AC-EM-19.6a | — | `portal.rs` unlock (existing) | — |
+| EM-01 | US-EM-02 | AC-EM-02.8 | BR-EM-01 | existing | — |
+| LM-06b | US-LV-01 | AC-LV-01.1–6 | BR-LV-01, 02 | migration 0038 (`encash_frequency`), `core/leave.rs` `encash_periods`, `api/leave.rs` | `core` unit test; staging check |
+| LM-R12 | US-LV-02 | AC-LV-02.1–4 | — | web leave types page | type-check only |
+

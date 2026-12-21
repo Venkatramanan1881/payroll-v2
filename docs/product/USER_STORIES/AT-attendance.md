@@ -1,5 +1,6 @@
 # User Stories and Acceptance Criteria — Package 2: Attendance
 
+Revision 3 · 21 December 2026 (BRD v0.17): US-AT-48–52 added; AC-AT-17.5–7, AC-AT-23.5, AC-AT-30.5, AC-AT-45.9 added; AC-AT-30.1 superseded. Written after the build and release of the same day, to match what is live.
 Revision 2 · 21 December 2026: US-AT-45 Daily review, US-AT-46 Shop open and close, US-AT-47 Setting help added as built; AC-AT-22.6 superseded (BRD v0.16).
 Phase 0 artefact (SKILL.md §4). Revision 1 · 24 November 2026 · Status: **Approved at Gate 1 on 24 November 2026**, with proposed values ATQ-05–19 and the Issue Resolutions §3 items listed in OPEN_QUESTIONS accepted as proposed. [P] items below are now accepted.
 Sources: BRD v0.13 (C04, C05, C06, C07, C12, §13.1, §14), TSD v0.7, `../../Payroll-App-Issue-Resolutions-v0.2.md` (DEC-01–51, §3, §4, §5, §6, §7), ATQ-01–04.
@@ -198,6 +199,9 @@ Source: PC-01, REL-10 (§6).
 - **AC-AT-17.2** Given a repeated `external_id` for the same organisation and source, then the row is ignored (no duplicate).
 - **AC-AT-17.3** Given valid and invalid rows, then valid rows are stored with source "import", the importing user and the file checksum; invalid rows are listed in a downloadable error report.
 - **AC-AT-17.4** Given latitude and longitude in a row, then the fence check applies as for app punches.
+- **AC-AT-17.5** Given a file in a layout the device or software exports (PC-R18), when I upload it, then the layout is recognised without changes and the import shows what it was read as, the punches, employees and dates found, and unknown employee codes.
+- **AC-AT-17.6** Given a workbook with several sheets (for example one per department), then the punches of every sheet whose layout is recognised are imported together.
+- **AC-AT-17.7** Given a log records report (date wise), where each block of rows holds only times under a "Date: 2026-12-20" line, then each time is read on the date above it. Two punches by one employee in the same minute count once.
 
 ### US-AT-18 Record manual attendance during a device failure [C]
 As an **HR Manager**, I want to record attendance for a branch and date when the device failed, so that employees aren't marked absent.
@@ -257,6 +261,7 @@ Source: PC-R7, CON-02, TEC-03.
 - **AC-AT-23.1** Given a late or out-of-order punch, approval, adjudication, roster, calendar or policy change, then the affected employee-dates are queued for recalculation in the same transaction as the change (outbox, CON-02).
 - **AC-AT-23.2** Given a nightly sweep, when any day's inputs changed after its last result, then it is queued again.
 - **AC-AT-23.3** Given a settings change for 2,000 employees × 31 days, then the 62,000 days are recalculated within 30 minutes, at most 50 tasks per second per organisation (TEC-03).
+- **AC-AT-23.5** Given a large import or recalculation, then events no recalculation or email waits on never hold back the queue: imported punches are recalculated within minutes, even behind tens of thousands of other events.
 - **AC-AT-23.4** Given a date in a locked period, then recalculation runs as a shadow and only the difference is posted to the next open period (§3.17).
 
 ### US-AT-24 Read punches into sessions [C]
@@ -318,7 +323,8 @@ Source: DS-01–09, RD-01–04, DEC-24, §3.7, §3.8, E8.
 ### US-AT-30 Unapproved absence [C]
 Source: DEC-25 (UA-01–05), §3.1, W11.
 
-- **AC-AT-30.1** Given an absent day with no leave, then it shows "Absent – pending" for UA-01 days (default 3).
+- **AC-AT-30.1** ~~Given an absent day with no leave, then it shows "Absent – pending" for UA-01 days (default 3).~~ Superseded by AC-AT-30.5 (21 December 2026).
+- **AC-AT-30.5** Given a working day with no punch and no leave, then it is Absent at once, with the note that leave can still be applied until UA-01 days have passed. Given leave is approved for it within those days, then the day becomes that leave. A day with only one punch still goes to the daily review as a missed punch.
 - **AC-AT-30.2** Given UA-01 has passed, then UA-02 decides: loss of pay / debit leave in the UA-03 order (default Casual → LOP). Sick is debited only if UA-05 = yes (default no).
 - **AC-AT-30.3** Until Package 3 delivers leave balances, the debit step goes straight to LOP; when leave arrives, open days are recalculated.
 - **AC-AT-30.4** DS-10, LM-28 and LV-04 are not offered (DEC-25).
@@ -454,6 +460,7 @@ Source: RV-R1–R9, PR-07, BK-06, UL-01–02.
 - **AC-AT-45.6** Given a day reviewed as Flag, then its hours stay as calculated, nothing is excused, and the daily attendance list shows it under Irregular Punch.
 - **AC-AT-45.7** Given two punches in the same direction within the repeat-punch window (PR-02), then they are one punch and the day is not listed for that reason.
 - **AC-AT-45.8** Given a shift that allows one break, when an employee punches six times, then the day is listed under "more punches than breaks" (PR-07).
+- **AC-AT-45.9** Given any row in any tab, absentees included, when I press Edit punches, then a side panel opens with the day's punches, where I can add, change, exclude or remove punches with a reason; the day is recalculated when it closes.
 
 ### US-AT-46 Shop open and close [C]
 As a **store manager**, I want to close my branch for the day, so that staff still checked in are checked out and nobody checks in after closing.
@@ -468,3 +475,55 @@ As **HR**, I want each setting explained where I change it, so that I set it rig
 Source: BRD G11.
 
 - **AC-AT-47.1** Given any attendance policy setting, organisation setting or leave-type field, then an ⓘ beside its name opens what it does in plain English and an example; Escape or a click outside closes it.
+
+---
+
+## I. Added 21 December 2026 (BRD v0.17)
+
+These were built and released before being written here; the criteria below are what was built and tested on staging.
+
+### US-AT-48 Usual shift per day of the week [C]
+As an **HR Manager**, I want to give an employee a different usual shift on some days of the week, so that people who work, say, evenings on Saturday need no roster every week.
+Source: SH-R7.
+
+- **AC-AT-48.1** Given an employee's shift mapping, when I tick "A different shift on some days of the week", then I can choose a shift or "Usual shift" for each of Monday to Sunday, from a date.
+- **AC-AT-48.2** Given a weekday shift, then on that weekday the day is calculated on it; on other days the usual shift applies; a roster entry on a date wins over both.
+- **AC-AT-48.3** Given the roster's Week pattern (Mon–Sun) view, when I set the seven days for ticked employees with no end date, then it becomes their weekday pattern; with an end date, then roster entries are written for each date in the range (weekly offs kept unless I untick that).
+- **AC-AT-48.4** Given a pattern set and later cleared, then the usual shift applies on every day again from that date. Seven "Usual shift" choices are the same as no pattern.
+- **AC-AT-48.5** The pattern is versioned with the employee's job: a change is dated, earlier dates keep the pattern they had, and affected days are recalculated.
+
+### US-AT-49 Shift changes on past dates [C]
+As an **Organisation Admin**, I want to choose whether shifts may be changed on past dates, so that past attendance is not changed by accident but can be corrected when needed.
+Source: OR-05.
+
+- **AC-AT-49.1** Given OR-05 is off (default), when anyone saves a roster entry, clears roster days or changes a usual shift with a date before today, then it is refused with the reason, and the roster grid shows past days as locked.
+- **AC-AT-49.2** Given OR-05 is on, then such changes are saved, the days are recalculated, and the change is audited.
+- **AC-AT-49.3** Today and later dates are never affected by OR-05. Locked periods stay closed whatever OR-05 says (BR-AT-18).
+
+### US-AT-50 Simple shift creation and shift mapping [C]
+As an **HR administrator who is not a specialist**, I want to create a shift and map it to an employee without understanding every option, so that I get it right the first time.
+Source: SH-R8.
+
+- **AC-AT-50.1** Given New shift, then I can start from a ready-made shift (day 9 am – 6 pm with lunch, shop 10 am – 9 pm, morning, evening, night) and change only what differs.
+- **AC-AT-50.2** Given I change the times, then the code and name follow them (for example 0900-1800, "09:00 to 18:00") until I type my own.
+- **AC-AT-50.3** A sentence under the presets says the shift in plain words (times, night, break, full-day hours).
+- **AC-AT-50.4** Shift type, half-day sessions and the punch window are folded under their own headings; they open by themselves when the shift uses them.
+- **AC-AT-50.5** Given an employee's Attendance tab, then the shift mapping shows today's usual shift, other shifts they can work, and any weekday pattern; I change only what differs and choose the date it starts.
+
+### US-AT-51 Roster copy, paste and open-ended changes [C]
+As an **HR Manager**, I want to copy shifts in the roster grid like a spreadsheet, and make a lasting change without an end date, so that rostering takes minutes.
+Source: SH-R2, SH-R3, SH-R9, SH-R10.
+
+- **AC-AT-51.1** Given selected cells, when I press Ctrl + C (or Ctrl + X), then their shifts are copied (cut leaves them empty); when I select a cell or a block and press Ctrl + V, then the copied shifts fill it, repeating to fill a larger block.
+- **AC-AT-51.2** Given text copied from a spreadsheet (shift codes and "Week off", one row per employee, one column per day), when I paste it, then the cells take those shifts; blank or unknown cells are left unchanged.
+- **AC-AT-51.3** Given unsaved changes, then the grid does not move: the Save and Discard buttons keep their place whether or not there are changes.
+- **AC-AT-51.4** Given the list view, when I choose a shift for employees with a start date and leave the end date empty, then it becomes their usual shift from that date (as AC-AT-50.5) instead of roster entries.
+
+### US-AT-52 Window for a flexible break [C]
+As an **HR Manager**, I want a flexible break to be taken within set hours, so that staff take a 60-minute break any time between 1 pm and 4 pm, not at opening.
+Source: BK-01, BK-04, BK-07.
+
+- **AC-AT-52.1** Given a flexible break, then I can set "Take it between" a start and an end time, or leave both empty for any time in the shift.
+- **AC-AT-52.2** Given a window, then it must lie inside the shift (or the half-day session) and be at least as long as the break; otherwise the shift is not saved and the reason is shown.
+- **AC-AT-52.3** Given a break taken outside the window, then the day is flagged as a break outside the window for the daily review, as for a fixed break (BK-07). The minutes allowed are the same either way.
+

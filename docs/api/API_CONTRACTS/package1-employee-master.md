@@ -159,7 +159,7 @@ Validation: active items only (AC-OR-01.4); master ∉ allowed and allowed obeys
 | A1 | `POST /auth/employee/sign-in` | Employee sign-in (AC-EM-19.1) | `{org_short_code, employee_code, pin, device:{id, platform}}` → `{access_token, refresh_token, expires_in, must_change_pin, new_device}` | `invalid_credentials` (401, same for every cause), `account_locked` (423, `meta.locked_until`), `pin_expired` (401) | Wrong code or PIN adds to failed attempts; 5 → locked 15 min (AC-EM-19.6). Unknown org/employee/no portal access return the same `invalid_credentials`. New device is registered and shown to HR (AC-EM-19.7). Rate-limited per IP and per org+code. Web without app plan: allowed (MD-02); app sign-in on a plan without the mobile app → `mobile_app_not_in_plan` (403) |
 | A2 | `POST /auth/employee/otp/request` | Email a one-time code (AC-EM-19.5) | `{org_short_code, employee_code}` → 202 `{}` always | — | Code: 6 digits, valid 10 min, only the hash is stored. Sent only if the employee has portal access and an email. Always 202, so nothing is revealed |
 | A3 | `POST /auth/employee/otp/verify` | Sign in with the code | `{org_short_code, employee_code, code, device}` → same as A1 | as A1 | Wrong codes count toward the same lockout |
-| A4 | `POST /auth/employee/pin` 🔑 | Set own PIN; required after a temporary PIN (AC-EM-19.3) | `{current_pin, new_pin}` → 204 | `invalid_credentials`, `pin_too_weak` (422: not 6 digits, or all-same / sequential) | While `must_change_pin` is true, every other route returns 403 `pin_change_required` |
+| A4 | `POST /auth/employee/pin` 🔑 | Set own PIN; required after a temporary PIN (AC-EM-19.3) | `{current_pin?, new_pin}` → 204; `current_pin` is not needed while the PIN is temporary (AC-EM-23.2) | `invalid_credentials`, `pin_too_weak` (422: not 6 digits, or all-same / sequential) | While `must_change_pin` is true, every other route returns 403 `pin_change_required` |
 | A5 | `POST /auth/admin/sign-in` | Admin step 1 | `{email, password}` → `{mfa_token, mfa_setup_required}` | `invalid_credentials`, `account_locked` | |
 | A6 | `POST /auth/admin/mfa` | Admin step 2 (authenticator code) | `{mfa_token, totp_code}` → tokens | `invalid_credentials` | |
 | A7 | `POST /auth/admin/accept-invite` | First password + authenticator setup | `{invite_token, password}` → `{mfa_setup: {secret, otpauth_uri}, mfa_token}` | `invite_invalid_or_expired` (410), `password_too_weak` | Invite valid 7 days |
@@ -237,9 +237,10 @@ Validation: active items only (AC-OR-01.4); master ∉ allowed and allowed obeys
 
 | # | Route | Permission · scope | Request → Response | Errors | Notes |
 |---|---|---|---|---|---|
-| E13 | `POST /employees/{id}/portal-access` | `employee.pin.issue` · employee-edit | `{send_email: bool}` → 201 `{temporary_pin, expires_at, emailed}` | `already_has_access` (409), `employee_not_current` (409) | Creates or reactivates the user; credential `temporary`. **PIN shown once**, never stored or logged (AC-EM-19.2). Email sent after commit; email failure doesn't undo the grant (`emailed: false`). Idem key required but never replayed (§1.6) · audit (without the PIN) |
+| E13 | `POST /employees/{id}/portal-access` | `employee.pin.issue` · employee-edit | `{send_email: bool}` → 201 `{temporary_pin, expires_at, emailed, delivery}`; with Firebase sign-in links `delivery: "link"`, `temporary_pin` and `expires_at` null and `emailed` = Firebase took the email (US-EM-23) | `already_has_access` (409), `employee_not_current` (409), `email_required_for_portal` (422, BR-EM-34) | Creates or reactivates the user; credential `temporary`. **PIN shown once**, never stored or logged (AC-EM-19.2). Email sent after commit; email failure doesn't undo the grant (`emailed: false`). Idem key required but never replayed (§1.6) · audit (without the PIN) |
 | E14 | `DELETE /employees/{id}/portal-access` | `employee.pin.issue` · employee-edit | `{reason}` → 204 | `no_access` (409) | User and credential revoked; all sessions revoked at once (AC-EM-19.0a) · audit |
-| E15 | `POST /employees/{id}/pin-reset` | `employee.pin.issue` · employee-edit | `{send_email}` → `{temporary_pin, expires_at, emailed}` | `no_access` | Old PIN stops; all sessions revoked; lock cleared (AC-EM-19.4) · audit |
+| E15 | `POST /employees/{id}/pin-reset` | `employee.pin.issue` · employee-edit | `{send_email}` → `{temporary_pin, expires_at, emailed, delivery}` (as E13: a sign-in link when the employee has an email and links are set up) | `no_access` | Old PIN stops; all sessions revoked; lock cleared (AC-EM-19.4) · audit |
+| E17 | `POST /employees/{id}/sign-in-email` | `employee.pin.issue` · employee-edit | → `{emailed, delivery: "link"}` | `no_access` (409), `email_required_for_portal`, `not_available` (422: links not set up) | Fresh Firebase sign-in link; PIN unchanged (AC-EM-23.4) · audit (without the address) |
 | E16 | `POST /employees/{id}/unlock` | `employee.pin.issue` · employee-edit | → 204 | | Clears a lockout early · audit |
 
 ### 5.5 Bulk import (`/v1/employee-imports`)
@@ -296,7 +297,7 @@ Row rules: same validation as E5/E6/E8; an update row needs `effective_from` for
 
 | # | Route | Request → Response | Notes |
 |---|---|---|---|
-| V1 | `POST /vendor/organisations` | `{short_code, name, plan_id, employee_limit, limit_behaviour, admin_email, admin_name}` → 201 `{org_id}` | Calls `provision_organisation()`; invitation email to the first Org Admin. Idem |
+| V1 | `POST /vendor/organisations` | `{short_code, name, plan_id, employee_limit, limit_behaviour, admin_email, admin_name}` → 201 `{org_id, first_admin_user_id, invite_token, emailed}` | Calls `provision_organisation()`; invitation email to the first Org Admin through the mail service, else a Firebase sign-in link (US-VC-03); `emailed` says whether one will go. Idem |
 | V2 | `GET /vendor/organisations` | → list with plan, limit, current employee count, state | Counts only, no employee data (TSD §4.3) |
 | V3 | `PATCH /vendor/organisations/{id}` | `{employee_limit?, limit_behaviour?, plan_id?}` | If-Match · audit |
 | V4 | `POST /vendor/organisations/{id}/suspend` · `/reactivate` | `{reason}` | SM-9 |

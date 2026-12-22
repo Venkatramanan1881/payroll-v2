@@ -1,7 +1,7 @@
 # Business Rules Catalogue
 
 Phase 0 artefact (SKILL.md §4). Revision 2 · 22 November 2026 · Status: **Package 1 approved at Gate 1 on 22 November 2026.** [P] rules in Package 1 are accepted as proposed.
-Revision 5 · 21 December 2026 (BRD v0.17): BR-AT-30–34, BR-EM-33 and BR-LV-01–02 added, written after the build and release of the same day.
+Revision 6 · 22 December 2026 (BRD v0.18): BR-EM-34 added. Revision 5 · 21 December 2026 (BRD v0.17): BR-AT-30–34, BR-EM-33 and BR-LV-01–02 added, written after the build and release of the same day.
 Revision 4 · 21 December 2026: BR-AT-24–29 added (daily review, punch cases, shop close, engine number) as built and live.
 Revision 3 · 24 November 2026: Package 2 (Attendance) rules BR-AT-01–23 added, **approved at Gate 1 on 24 November 2026** ([P] accepted as proposed). Package 1 rules unchanged.
 Sources: BRD v0.10, TSD v0.4. The fixed rules BR-01 to BR-15 stay in BRD §12; this catalogue adds module rules and cites those where they apply.
@@ -52,6 +52,7 @@ Tags: **[C]** confirmed from BRD v0.10 or a decision · **[P]** proposed, needs 
 | BR-EM-32 | Portal access is set per employee (none / employee portal), default none. An employee without portal access has no user account and no sign-in details, and cannot log in. Removing access revokes all their sessions. | EM-R15, UM-R3, DQ-09 | C | API |
 | BR-EM-31 | HR can extend probation by changing its end date, with a reason, without approval. | EM-04 | C | API |
 | BR-EM-33 | A session with no activity for 15 minutes in every open tab is signed out in the browser. A sign-in lasts at most 30 days whatever the activity. | UM-R6 | C | Web (idle) + API (session expiry) |
+| BR-EM-34 | Portal access needs an email on file: granting it to an employee without one is refused, and so is clearing the email of an employee who has it. Employees who had access before 22 December 2026 without an email keep it until HR adds one. While a PIN is temporary, the employee sets their own without entering the current one. | EM-R15, UM-R3, US-EM-23 | C | DB trigger (0040) + API |
 | BR-EM-24 | A device enrolment ID belongs to one current employee in the organisation, and is freed on exit. | PC-R3 | C | DB |
 | BR-EM-25 | Two users saving the same employee: the second save is refused as a conflict, never silently overwritten. | SKILL Ph6 | P | API |
 | BR-EM-26 | Contract employees need a contractor only when EM-11 = yes (default no). | EM-11 | C | API |

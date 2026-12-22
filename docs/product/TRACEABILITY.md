@@ -149,3 +149,5 @@ Story → route coverage: `../api/API_CONTRACTS/package1-employee-master.md` §1
 |---|---|---|---|---|
 | VC-R13, TB-01 | US-VC-01 | AC-VC-01.1–9 | migration 0039 (`vendor_read` policy, `app.audit_actor_names`), `api/vendor_audit.rs` VA1, VA2, VA4; web `/vendor/audit` | staging check |
 | VC-R14 | US-VC-02 | AC-VC-02.1–7 | migration 0039 (`vendor_audit_log`), `vendor.rs` `vlog` (plans, organisations, sign-in, invite link), `vendor_audit.rs` VA3 | staging check |
+| VC-R11 | US-VC-03 | AC-VC-03.1–7 | `jobs.rs` `invite`, `waiting_events`; `firebase.rs` `send`; `vendor.rs` create (`emailed`), `access.rs` user_create; web vendor console message | production check (real email) |
+| EM-R15, EM-R17, UM-R3 | US-EM-23 | AC-EM-23.1–10 | BR-EM-34 · migration 0040 trigger, `portal.rs` grant / reset / `sign_in_email` (E17), `auth.rs` A4, `employees.rs` `has_email`; web employee page, employee list, Add employee, Set your PIN | integration tests updated (not run: no test database); staging check |

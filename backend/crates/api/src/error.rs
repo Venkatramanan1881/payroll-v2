@@ -42,6 +42,12 @@ impl From<sqlx::Error> for ApiError {
             "optional_holiday_picks_live_uq" => Some(("already_picked", "Already picked", "holiday_id", "You have already picked this holiday")),
             "users_admin_email_uq" => Some(("email_in_use", "Email in use", "email", "This email already has an admin account")),
             "custom_field_definitions_label_uq" => Some(("label_in_use", "Label in use", "label", "This label is already used")),
+            "employees_portal_email_required" => Some((
+                "email_required_for_portal",
+                "Email needed for portal access",
+                "email",
+                "An employee needs an email for portal access: add the email first, or remove portal access before clearing it",
+            )),
             _ => None,
         };
         if let Some((code, title, field, detail)) = mapped {

@@ -334,7 +334,9 @@ pub async fn create(State(state): State<AppState>, mut v: Vendor, Body(raw): Bod
     v.tx.commit().await?;
     // The link is also shown to the vendor: email may be off, and the vendor passes it on.
     let invite_token = crate::auth::issue_invite_token(&state, admin_id, org);
-    Ok((StatusCode::CREATED, Json(json!({ "org_id": org, "first_admin_user_id": admin_id, "invite_token": invite_token }))).into_response())
+    // US-VC-03: J4 emails the invitation (mailer, else a Firebase sign-in link) when either is set up.
+    let emailed = state.mailer.is_on() || state.email_links.is_some();
+    Ok((StatusCode::CREATED, Json(json!({ "org_id": org, "first_admin_user_id": admin_id, "invite_token": invite_token, "emailed": emailed }))).into_response())
 }
 
 /// A fresh invitation link for an organisation whose first admin has not accepted yet. The vendor

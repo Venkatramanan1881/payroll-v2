@@ -438,18 +438,21 @@ pub async fn otp_verify(State(state): State<AppState>, Body(raw): Body) -> ApiRe
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetPin {
-    current_pin: String,
+    current_pin: Option<String>,
     new_pin: String,
 }
 
-/// A4: set own PIN; the only route open while a temporary PIN is in force.
+/// A4: set own PIN; the only route open while a temporary PIN is in force. While the PIN is temporary the current
+/// one is not asked for (US-EM-23): an employee who signed in by the emailed link never saw it, and a session in
+/// that state could only be opened with the temporary PIN itself or an emailed link or code. Changing an own PIN
+/// still needs the current one.
 pub async fn set_pin(mut ctx: Ctx, Body(raw): Body) -> ApiResult<Response> {
     let req: SetPin = parse(raw)?;
     if check_new_pin(&req.new_pin).is_err() {
         return Err(AppError::unprocessable("pin_too_weak", "PIN too weak", "Use 6 digits, not all the same and not in a run").into());
     }
     let row = sqlx::query(
-        "SELECT secret_hash, locked_until FROM app.user_credentials WHERE user_id = $1 AND kind = 'pin'
+        "SELECT secret_hash, locked_until, state::text AS state FROM app.user_credentials WHERE user_id = $1 AND kind = 'pin'
            AND state IN ('temporary', 'active') FOR UPDATE",
     )
     .bind(ctx.user_id)
@@ -457,7 +460,8 @@ pub async fn set_pin(mut ctx: Ctx, Body(raw): Body) -> ApiResult<Response> {
     .await?
     .ok_or_else(invalid)?;
     check_lock(&row)?;
-    if !verify_secret(req.current_pin, row.get("secret_hash")).await {
+    let temporary = row.get::<String, _>("state") == "temporary";
+    if !temporary && !verify_secret(req.current_pin.unwrap_or_default(), row.get("secret_hash")).await {
         let err = failed(&mut ctx.tx, ctx.user_id).await?;
         ctx.commit().await?;
         return Err(err.into());

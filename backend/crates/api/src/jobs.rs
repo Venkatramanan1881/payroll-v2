@@ -396,6 +396,15 @@ pub async fn cleanup(State(s): State<AppState>, headers: HeaderMap) -> ApiResult
 
 /// Events delivered by email. With no mailer configured they wait in the outbox instead of using up attempts.
 const MAIL_EVENTS: [&str; 2] = ["AdminInvited", "ProbationReminders"];
+
+/// Mail events nothing can deliver yet: they stay in the outbox. Admin invitations go by email when a mailer is
+/// set, else as a Firebase sign-in link (US-VC-03); probation reminders need the mailer.
+fn waiting_events(s: &AppState) -> Vec<&'static str> {
+    if s.mailer.is_on() {
+        return Vec::new();
+    }
+    MAIL_EVENTS.iter().copied().filter(|e| !(*e == "AdminInvited" && s.email_links.is_some())).collect()
+}
 /// After this many failures an event is left for a person to look at (`last_error`).
 const MAX_ATTEMPTS: i32 = 10;
 
@@ -445,12 +454,11 @@ async fn dispatch_batch(s: &AppState) -> ApiResult<(i64, i64, usize)> {
     // SKIP LOCKED: two dispatchers running at once never take the same event.
     let rows = sqlx::query(
         "SELECT id, org_id, event_type, payload FROM app.outbox_events
-         WHERE dispatched_at IS NULL AND attempts < $1 AND ($2 OR event_type <> ALL($3))
-         ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED",
+         WHERE dispatched_at IS NULL AND attempts < $1 AND event_type <> ALL($2)
+         ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED",
     )
     .bind(MAX_ATTEMPTS)
-    .bind(s.mailer.is_on())
-    .bind(&MAIL_EVENTS[..])
+    .bind(waiting_events(s))
     .bind(BATCH)
     .fetch_all(&mut *tx)
     .await?;
@@ -537,6 +545,12 @@ async fn invite(s: &AppState, org: Uuid, payload: &Value) -> Result<(), String> 
     // Accepted, suspended or gone since: nothing to send.
     let Some((to, name)) = who else { return Ok(()) };
     let link = format!("{}/accept-invite?token={}", s.app_url, crate::auth::issue_invite_token(s, user, org));
+    if !s.mailer.is_on() {
+        // US-VC-03: Firebase emails its sign-in link, which leads back to the invitation page with this token.
+        if let Some(links) = &s.email_links {
+            return links.send(&to, &link).await;
+        }
+    }
     let (subject, html) = crate::mail::invitation(&name, &link, (crate::auth::INVITE_SECONDS / 86_400) as i64);
     s.mailer.send(crate::mail::Email { to, subject, html }).await
 }

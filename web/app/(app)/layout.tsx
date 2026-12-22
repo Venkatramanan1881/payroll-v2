@@ -43,9 +43,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <span className="tile"><Icon name="lock_reset" fill /></span>
           <div>
             <h1>Set your PIN</h1>
-            <p className="muted" style={{ margin: "6px 0 0", fontSize: 14 }}>You signed in with a temporary PIN. Choose your own 6-digit PIN to continue.</p>
+            <p className="muted" style={{ margin: "6px 0 0", fontSize: 14 }}>Welcome. Choose your own 6-digit PIN: you&apos;ll use it with your employee code to sign in from now on.</p>
           </div>
-          <ChangePin onDone={load} />
+          <ChangePin first onDone={load} />
           <Button kind="link" onClick={() => signOut(router)}>Not you? Sign out</Button>
         </div>
       </div>

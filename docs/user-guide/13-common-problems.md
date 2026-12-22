@@ -10,7 +10,10 @@
 | Can't change a shift for a past date | Past-date changes are off (the safe default). | An admin turns on **Allow shift changes on past dates**, makes the change, turns it off. |
 | Uploaded punches not showing yet | HRMS is still counting (big files take a couple of minutes). | Wait 2–3 minutes and refresh. |
 | Employee locked out | 5 wrong PINs. | Employee → Portal & sign-in → **Unlock**. |
-| Employee forgot PIN | — | **Reset PIN**, give the new temporary PIN. |
+| Employee forgot PIN | — | They tap **Forgot PIN? Sign in by email**, or HR uses **Reset PIN** (a sign-in email goes to them). |
+| "Add the employee's email first" when giving portal access | Portal access needs an email. | Profile → Personal → **Edit** → Email → Save, then grant again. |
+| Employee didn't get the sign-in email | Wrong address, or it went to spam. | Check the email on the profile; ask them to check spam; **Send sign-in email**. |
+| Can't clear an employee's email | They have portal access. | Remove portal access first, or keep an email. |
 | Employee changed phone, can't punch | Phone binding. | **Reset phone binding**. |
 | "Not enough leave" when applying | Balance too low (pending requests also count). | Check **My leave** balance; apply a different type or fewer days; HR can adjust if it's a mistake. |
 | "Crosses the leave year" | Dates run into the next leave year. | Make two requests: one up to 31 March, one from 1 April. |

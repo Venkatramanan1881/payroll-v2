@@ -402,13 +402,16 @@ async fn sign_in_end_to_end() {
     let (s, _, b) = call(&w, Method::GET, &me, Some(&tok), &[], None).await;
     assert_eq!((s, b["code"].as_str()), (StatusCode::FORBIDDEN, Some("pin_change_required")));
 
-    // A4: weak PIN, wrong current PIN, then success.
+    // A4: weak PIN refused; while the PIN is temporary no current PIN is asked for (US-EM-23); after that, a wrong
+    // current PIN is refused and the right one changes it.
     let set = |cur: &str, new: &str| json!({ "current_pin": cur, "new_pin": new });
     let (s, _, b) = call(&w, Method::POST, "/v1/auth/employee/pin", Some(&tok), &[], Some(set("135790", "123456"))).await;
     assert_eq!((s, b["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("pin_too_weak")));
+    let (s, _, _) = call(&w, Method::POST, "/v1/auth/employee/pin", Some(&tok), &[], Some(json!({ "new_pin": "571864" }))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
     let (s, _, b) = call(&w, Method::POST, "/v1/auth/employee/pin", Some(&tok), &[], Some(set("999999", "482913"))).await;
     assert_eq!((s, b["code"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid_credentials")));
-    let (s, _, _) = call(&w, Method::POST, "/v1/auth/employee/pin", Some(&tok), &[], Some(set("135790", "482913"))).await;
+    let (s, _, _) = call(&w, Method::POST, "/v1/auth/employee/pin", Some(&tok), &[], Some(set("571864", "482913"))).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (s, _, _) = call(&w, Method::GET, &me, Some(&tok), &[], None).await;
     assert_eq!(s, StatusCode::OK);
@@ -536,6 +539,11 @@ async fn portal_access_end_to_end() {
     let sign_in = |pin: &str| call(&w, Method::POST, "/v1/auth/employee/sign-in", None, &[],
         Some(json!({ "org_short_code": w.org_code, "employee_code": code, "pin": pin, "device": { "id": "phone-1", "platform": "android" } })));
     let key = |k: &'static str| [("idempotency-key", k)];
+
+    // BR-EM-34: no portal access without an email.
+    let (s, _, b) = call(&w, Method::POST, &at("/portal-access"), hr, &key("key-pa-noemail"), Some(json!({}))).await;
+    assert_eq!((s, b["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("email_required_for_portal")), "{b}");
+    sqlx::query("UPDATE app.employees SET email = 'kiran@example.test' WHERE id = $1::uuid").bind(&kiran).execute(&w.pool).await.unwrap();
 
     // E13: key required; PIN shown once, not cached; a retry with the same key is refused, not replayed.
     let (s, _, _) = call(&w, Method::POST, &at("/portal-access"), hr, &[], Some(json!({}))).await;
@@ -1510,6 +1518,7 @@ async fn self_service_end_to_end() {
     let (ravi, sita) = (&people[0], &people[1]);
 
     // Ravi gets portal access (E13) and has set his PIN; sign him in.
+    sqlx::query("UPDATE app.employees SET email = 'ravi@example.test' WHERE id = $1::uuid").bind(ravi).execute(&w.pool).await.unwrap();
     let (s, _, b) = call(&w, Method::POST, &format!("/v1/employees/{ravi}/portal-access"), admin, &[("idempotency-key", &format!("me-grant-{n}"))], Some(json!({ "send_email": false }))).await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
     let user: Uuid = sqlx::query_scalar("SELECT id FROM app.users WHERE employee_id = $1::uuid").bind(ravi).fetch_one(&w.pool).await.unwrap();

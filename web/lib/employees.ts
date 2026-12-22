@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api, cache } from "./api";
 
 /** The employee list's rows, as far as the counts and the master need them. */
-export type EmployeeRow = { id: string; employee_code: string; full_name: string; mobile: string; status: string; master_branch: any; department: any; designation: any; payroll_group: any; portal_access: string };
+export type EmployeeRow = { id: string; employee_code: string; full_name: string; mobile: string; status: string; master_branch: any; department: any; designation: any; payroll_group: any; portal_access: string; has_email?: boolean };
 export const ALL_EMPLOYEES = "employees:all";
 
 /** Every employee, 200 a page; onPage sees the list grow. Cached for the master and the counts. */

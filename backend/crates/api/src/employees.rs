@@ -335,7 +335,7 @@ pub async fn list(mut ctx: Ctx, RawQuery(raw): RawQuery) -> ApiResult<Json<Value
            'department', (SELECT jsonb_build_object('id', d.id, 'code', d.code, 'name', d.name) FROM app.departments d WHERE d.id = jv.department_id),
            'designation', (SELECT jsonb_build_object('id', d.id, 'code', d.code, 'name', d.name) FROM app.designations d WHERE d.id = jv.designation_id),
            'payroll_group', (SELECT jsonb_build_object('id', g.id, 'name', g.name) FROM app.payroll_groups g WHERE g.id = jv.payroll_group_id),
-           'portal_access', e.portal_access) AS item",
+           'portal_access', e.portal_access, 'has_email', coalesce(btrim(e.email), '') <> '') AS item",
     );
     push_filtered(&mut qb, &ctx, &scope, &em, as_of, &pairs)?;
     if let Some(c) = get("cursor") {

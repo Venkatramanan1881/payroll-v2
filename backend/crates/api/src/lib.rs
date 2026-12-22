@@ -346,6 +346,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/employees/{id}/portal-access", post(portal::grant).delete(portal::remove))
         .route("/v1/employees/{id}/pin-reset", post(portal::pin_reset))
         .route("/v1/employees/{id}/unlock", post(portal::unlock))
+        .route("/v1/employees/{id}/sign-in-email", post(portal::sign_in_email))
         .route("/v1/employees/{id}/probation", patch(employee_details::probation))
         .route("/v1/employees/{id}/custom-fields", put(employee_details::custom_fields))
         .route("/v1/employees/{id}/enrolment-status", patch(employee_details::enrolment_status))

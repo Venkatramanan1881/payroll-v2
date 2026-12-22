@@ -464,6 +464,7 @@ async fn fences_punches_and_reviews_end_to_end() {
 
     // The app sign-in binds the first phone (DEC-20).
     let code = meena["employee_code"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE app.employees SET email = 'meena@example.test' WHERE id = $1::uuid").bind(&emp).execute(&w.pool).await.unwrap();
     let (s, b) = post(&w, &format!("/v1/employees/{emp}/portal-access"), "key-pu-pa1", json!({ "send_email": false })).await;
     assert_eq!(s, StatusCode::CREATED, "{b}");
     let temp = b["temporary_pin"].as_str().unwrap().to_string();

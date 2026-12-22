@@ -28,7 +28,7 @@ There are two kinds of users:
 | **Admins** | Office staff who manage HRMS (HR, accounts, owners). | Email + password + authenticator code. |
 | **Employee users** | Employees, including supervisors and managers who are also on the staff list. | Employee code + PIN. |
 
-**Invite an admin:** **Settings → Users → Invite an admin** → email, name, role, scope → **Send invitation**. They get a link to set up their sign-in.
+**Invite an admin:** **Settings → Users → Invite an admin** → email, name, role, scope → **Send invitation**. They get an email with a sign-in link (subject "Sign in to …"). The link opens their invitation, where they set a password and scan the authenticator QR code. The link works for 7 days.
 **Suspend** stops a user signing in; **Reactivate** lets them back.
 
 ## 11.3 Roles

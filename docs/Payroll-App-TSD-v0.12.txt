@@ -12,6 +12,8 @@ Changes from 0.11 (vendor audit, BRD v0.18 VC-R13, VC-R14):
 - 4.3: the vendor role reads app.audit_log for every organisation (policy vendor_read, SELECT only) and no other client table; actor names come from app.audit_actor_names(). Vendor actions go to app.vendor_audit_log.
 - 6: migration 0039: vendor_audit_log (append-only, vendor role only), app.audit_actor_names().
 - 7: routes /v1/vendor/audit, /v1/vendor/audit/export, /v1/vendor/audit/vendor-actions, /v1/vendor/audit/options.
+- Admin invitations (AdminInvited outbox event) are sent by J4 through Firebase Authentication (sendOobCode EMAIL_SIGNIN, continueUrl = /accept-invite?token=…) when no mail service is set; with SMTP or ZeptoMail the app's own email is used. Probation reminders still wait for a mail service (US-VC-03).
+- Portal access (US-EM-23, BR-EM-34): migration 0040 adds trigger employees_portal_email_required (refuses granting portal access with a blank email, or blanking the email of an employee with access). E13 grant and E15 PIN reset email a Firebase sign-in link (continueUrl /login/link?org=&code=) instead of showing a PIN; the credential is set temporary with a PIN nobody sees. New E17 POST /v1/employees/{id}/sign-in-email. A4 asks no current PIN while the PIN is temporary. The employee list item carries has_email.
 
 Changes from 0.10 (the 21 December 2026 release, written up after it went live):
 - Companion BRD is now v0.17.

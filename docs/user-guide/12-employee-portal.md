@@ -7,10 +7,11 @@
 1. Open **payroll.probeyond.in** on your phone. (Tip: in Chrome, menu → **Add to Home screen**, so it opens like an app.)
 2. Choose **Employee code**.
 3. Type the **organisation code** (HR tells you, for example `LKS`), your **employee code** and your **PIN**.
-4. First time: type the temporary PIN from HR, then choose your own 6-digit PIN. Don't tell anyone your PIN.
+4. **First time:** you get an email "Sign in to …" when HR gives you access. Open the link on your phone: you are signed in, and you choose your own 6-digit PIN. After that, sign in with organisation code, employee code and PIN. Don't tell anyone your PIN.
 
 - 5 wrong PINs lock you out for 15 minutes. Ask HR to **Unlock** if you can't wait.
-- Forgot your PIN? Ask HR to **Reset PIN**.
+- Forgot your PIN? Tap **Forgot PIN? Sign in by email** on the sign-in page, open the email, and you're in. Or ask HR to **Reset PIN**.
+- The link didn't work? Links work once and expire. Ask for a new one the same way.
 - Not used for 15 minutes? You are signed out. Just sign in again.
 
 ## 12.2 What you can do

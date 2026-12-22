@@ -231,6 +231,7 @@ Lifecycle: written only by a trigger on insert or rename of the eight named tabl
 | row_version, created_at, created_by, updated_at | | | *std* |
 
 Lifecycle: born at create or bulk import; never deleted. Exit sets `is_current = false` (frees the mobile); rejoin sets it back. API: I, U(all except id, org_id, employee_code, created_*).
+Trigger `employees_portal_email_required` (0040, BR-EM-34): an UPDATE that grants `portal_access = 'employee_portal'` with a blank `email`, or blanks the `email` of an employee who has it, is refused (`check_violation`, constraint name `employees_portal_email_required`). Rows that already had access without an email are left alone.
 
 ### 3.2 `employment_periods` (core)
 **PK** `id`. **UQ** `(org_id, id)`; one `open` row per employee.

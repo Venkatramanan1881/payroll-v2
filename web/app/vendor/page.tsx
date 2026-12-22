@@ -80,7 +80,7 @@ export default function Vendor() {
   const [form, setForm] = useState<typeof blank | null>(null);
   const [edit, setEdit] = useState<Org | null>(null);
   const [flip, setFlip] = useState<Org | null>(null);
-  const [made, setMade] = useState<string | null>(null);
+  const [made, setMade] = useState<{ email: string; emailed: boolean } | null>(null);
   // Invitation link for an organisation's first admin: shown after creating it, or fetched again later.
   const [invite, setInvite] = useState<{ org: string; email: string; link: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -105,13 +105,13 @@ export default function Vendor() {
   const create = () =>
     act
       .run(() =>
-        api<{ invite_token: string }>("/vendor/organisations", {
+        api<{ invite_token: string; emailed: boolean }>("/vendor/organisations", {
           body: { ...form, employee_limit: Number(form!.employee_limit) },
         }),
       )
       .then((r) => {
         if (!r) return;
-        setMade(form!.admin_email);
+        setMade({ email: form!.admin_email, emailed: r.emailed });
         setCopied(false);
         setInvite({ org: form!.name, email: form!.admin_email, link: linkFor(r.invite_token) });
         setForm(null);
@@ -189,7 +189,9 @@ export default function Vendor() {
         <VendorDashboard d={dash.data} onLogIn={(o) => { act.setError(null); logIn(o); }} onInvite={(o) => { act.setError(null); inviteLink(o); }} entering={entering} />
         {made && (
           <div className="note" style={{ marginBottom: 16 }}>
-            Organisation created. Send the invitation link to {made}; it&apos;s also on the organisation&apos;s tile under Invite link.
+            {made.emailed
+              ? <>Organisation created. An email with a sign-in link is on its way to {made.email}; it leads to the invitation. You can also copy the link below and send it yourself; it&apos;s on the organisation&apos;s tile under Invite link too.</>
+              : <>Organisation created. Send the invitation link to {made.email}; it&apos;s also on the organisation&apos;s tile under Invite link.</>}
           </div>
         )}
         <ErrorBox error={orgs.error} />

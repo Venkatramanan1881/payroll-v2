@@ -30,19 +30,35 @@ function PortalButtons({ e, reload, sendEmail = true, full = false }: P & { send
   const [pin, setPin] = useState<any>(null);
   const [remove, setRemove] = useState(false);
   const has = e.portal_access === "employee_portal";
+  // BR-EM-34: portal access needs an email. With Firebase the reply says delivery "link" (no PIN shown).
+  const email: string = (e.personal?.email ?? "").trim();
   const issue = (path: string) => act.run(() => api(path, { body: { send_email: sendEmail } })).then((r) => r && (setPin(r), reload()));
+  const sendLink = () => act.run(() => api(`/employees/${e.id}/sign-in-email`, { method: "POST" })).then((r) => r && setPin(r));
   return (
     <>
       <span className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         {!full && <Pill value={e.portal_access} />}
-        {!has && <Button kind={full ? "main" : "ghost"} icon={full ? undefined : "key"} onClick={() => issue(`/employees/${e.id}/portal-access`)} disabled={act.busy}>Grant access</Button>}
+        {!has && <Button kind={full ? "main" : "ghost"} icon={full ? undefined : "key"} onClick={() => issue(`/employees/${e.id}/portal-access`)} disabled={act.busy || !email}>Grant access</Button>}
+        {!has && !email && <span className="muted small">Add the employee&apos;s email first: portal access needs one.</span>}
+        {has && !email && <Pill value="no email" />}
+        {has && email && <Button icon="mail" onClick={sendLink} disabled={act.busy}>Send sign-in email</Button>}
         {has && <Button icon="password" onClick={() => issue(`/employees/${e.id}/pin-reset`)} disabled={act.busy}>Reset PIN</Button>}
         {has && full && <Button icon="lock_open" onClick={() => act.run(() => ok(api(`/employees/${e.id}/unlock`, { method: "POST" }))).then((r) => r && reload())} disabled={act.busy}>Unlock</Button>}
         {has && <Button kind="danger" onClick={() => setRemove(true)}>Remove access</Button>}
       </span>
       <ErrorBox error={remove ? null : act.error} />
-      <Modal center open={!!pin} title="Temporary PIN" onClose={() => setPin(null)} footer={<Button kind="main" onClick={() => setPin(null)}>Done</Button>}>
-        {pin && (
+      <Modal center open={!!pin} title={pin?.delivery === "link" ? "Sign-in email" : "Temporary PIN"} onClose={() => setPin(null)} footer={<Button kind="main" onClick={() => setPin(null)}>Done</Button>}>
+        {pin?.delivery === "link" && (
+          <div className="stack">
+            {pin.emailed ? (
+              <p>A sign-in email is on its way to <b>{email}</b>. The employee opens the link, then sets their own 6-digit PIN.</p>
+            ) : (
+              <p>The email could not be sent just now. Try <b>Send sign-in email</b> again in a few minutes, or the employee can ask for a link on the sign-in page.</p>
+            )}
+            <p className="muted small">The email comes from Firebase with the subject &quot;Sign in to …&quot;. Ask them to check spam if it doesn&apos;t arrive.</p>
+          </div>
+        )}
+        {pin && pin.delivery !== "link" && (
           <div className="stack">
             <p>Give this PIN to the employee now. It is shown only once and is not stored.</p>
             <div style={{ fontSize: 32, letterSpacing: 6 }}>

@@ -1,7 +1,7 @@
 # HRMS User Guide
 
 **For:** HR staff, store managers, supervisors and employees who use HRMS every day, and (chapter 16) the HRMS team.
-**Version:** 1.1 · 22 December 2026 · matches HRMS as live on payroll.probeyond.in.
+**Version:** 1.2 · 22 December 2026 · matches HRMS as live on payroll.probeyond.in.
 
 ---
 

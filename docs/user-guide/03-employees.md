@@ -31,10 +31,10 @@ A new pattern applies to **new** employees only. Existing codes are never change
 3. **Job & organisation:** joining date, branch, department, designation, employee type, category, reporting manager, payroll group.
 4. **Initial status:** **Active**, or **Probation** with the probation end date.
 5. **Contact & address** (optional): email, address, emergency contact.
-6. **Employee portal:** tick **Give portal access** if the person will see their attendance or punch on the phone.
+6. **Employee portal:** tick **Give portal access** if the person will see their attendance or punch on the phone. Portal access needs an **email**: the Email field becomes required when you tick it.
 7. **Create employee**.
 
-If portal access was ticked, a **temporary PIN** is shown **once**. Give it to the employee (or print the slip). They will choose their own PIN at first sign-in.
+If portal access was ticked, HRMS emails the employee a **sign-in link** (subject "Sign in to …"). They open it on their phone and choose their own 6-digit PIN. No PIN passes through you.
 
 **Leave pop-up:** if the person joins in the middle of a month or of the leave year, HRMS asks how their first month and first year of leave are credited: **Full**, **Pro-rated** (only for the part they work) or **None**. If you are not sure, choose **Pro-rated**.
 
@@ -98,9 +98,14 @@ If the same person comes back later, use **Rejoin**. Their old history stays; a 
 | Problem | What HR does |
 |---|---|
 | "My account is locked" (5 wrong PINs) | Profile → **Portal & sign-in** → **Unlock**. Or wait 15 minutes. |
-| "I forgot my PIN" | Profile → **Portal & sign-in** → **Reset PIN**. Give the new temporary PIN. |
+| "I forgot my PIN" | They can tap **Forgot PIN? Sign in by email** on the sign-in page themselves. Or Profile → **Portal & sign-in** → **Reset PIN**: they get a sign-in email and choose a new PIN. |
+| "I never got the email" | Check the email address on their profile, ask them to look in spam, then **Send sign-in email**. |
 | "I have a new phone and can't punch" | Profile → **Portal & sign-in** → **Reset phone binding**. |
 
 ## 3.9 Giving portal access to many people at once
 
-On the employee list, tick the people → **Grant access**. HRMS makes a temporary PIN for each. Then **Print slips** (one small slip per person to hand out) or **Excel** (a list). The PINs are shown only this once.
+On the employee list, tick the people → **Grant portal access** → **Grant access**. Each one with an email gets a sign-in email. People without an email are skipped and listed: add their email (Profile → Personal → Edit, or a bulk upload with the email column) and grant again.
+
+**Good to know:**
+- Portal access needs an email. Someone who has access can't have their email cleared: remove access first.
+- A few people who got access before this rule may show **no email** in the Portal column. They can still sign in with their PIN; add their email when you can.

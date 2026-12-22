@@ -15,7 +15,8 @@ type Row = EmployeeRow;
 /**
  * Employee master: every employee, loaded page by page (200 a page) so the column filters cover the whole list.
  * Add employee is the main button; status requests and bulk import sit under Actions. Ticking employees without
- * portal access offers Grant portal access for them all, then a sheet of their temporary PINs to print or save.
+ * portal access offers Grant portal access for them all. Portal access needs an email (BR-EM-34): with Firebase each
+ * one is emailed a sign-in link; otherwise a sheet of temporary PINs to print or save.
  */
 export default function Employees() {
   const router = useRouter();
@@ -66,20 +67,21 @@ export default function Employees() {
   const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [ask, setAsk] = useState(false);
   type Issued = { r: Row; pin: string; expires_at: string };
-  const [grant, setGrant] = useState<{ done: number; total: number; issued: Issued[]; failed: { r: Row; why: string }[]; running: boolean } | null>(null);
+  const [grant, setGrant] = useState<{ done: number; total: number; issued: Issued[]; emailed: Row[]; unsent: Row[]; failed: { r: Row; why: string }[]; running: boolean } | null>(null);
   const grantSelected = async () => {
     const todo = (rows ?? []).filter((r) => sel.has(r.id) && eligible(r));
     setAsk(false);
-    setGrant({ done: 0, total: todo.length, issued: [], failed: [], running: true });
+    setGrant({ done: 0, total: todo.length, issued: [], emailed: [], unsent: [], failed: [], running: true });
     const queue = [...todo];
     const granted: string[] = [];
     const worker = async () => {
       for (let r = queue.shift(); r; r = queue.shift()) {
         const row = r;
         try {
-          const res = await api<{ temporary_pin: string; expires_at: string }>(`/employees/${row.id}/portal-access`, { body: { send_email: false } });
+          const res = await api<{ temporary_pin: string | null; expires_at: string | null; emailed: boolean; delivery: string }>(`/employees/${row.id}/portal-access`, { body: { send_email: false } });
           granted.push(row.id);
-          setGrant((g) => g && { ...g, done: g.done + 1, issued: [...g.issued, { r: row, pin: res.temporary_pin, expires_at: res.expires_at }] });
+          if (res.delivery === "link") setGrant((g) => g && { ...g, done: g.done + 1, ...(res.emailed ? { emailed: [...g.emailed, row] } : { unsent: [...g.unsent, row] }) });
+          else setGrant((g) => g && { ...g, done: g.done + 1, issued: [...g.issued, { r: row, pin: res.temporary_pin!, expires_at: res.expires_at! }] });
         } catch (e: any) {
           setGrant((g) => g && { ...g, done: g.done + 1, failed: [...g.failed, { r: row, why: e?.detail ?? e?.title ?? e?.message ?? "Failed" }] });
         }
@@ -161,7 +163,7 @@ export default function Employees() {
             { h: "Department", c: (r) => r.department?.name ?? "—" },
             { h: "Designation", c: (r) => r.designation?.name ?? "—" },
             { h: "Status", c: (r) => <Pill value={r.status} /> },
-            { h: "Portal", c: (r) => <Pill value={r.portal_access} /> },
+            { h: "Portal", c: (r) => <span className="row" style={{ gap: 4 }}><Pill value={r.portal_access} />{r.portal_access === "employee_portal" && r.has_email === false && <Pill value="no email" />}</span> },
           ]}
         />
       </Card>
@@ -174,14 +176,14 @@ export default function Employees() {
         footer={<><Button onClick={() => setAsk(false)}>Cancel</Button><Button kind="main" onClick={grantSelected}>Grant access</Button></>}
       >
         <p style={{ margin: 0 }}>
-          Each one gets a temporary PIN for the employee portal and app, valid for 7 days. They sign in with their employee code and that PIN, then choose their own.
-          The PINs are shown once, on the next screen: print the slips or save them as Excel before closing it.
+          Each one is emailed a sign-in link for the employee portal and app. They open it and choose their own PIN.
+          Portal access needs an email: anyone without one is skipped and listed on the next screen.
         </p>
       </Modal>
 
       <Modal
         open={!!grant}
-        title={grant?.running ? `Granting access… ${grant.done} of ${grant.total}` : "Temporary PINs"}
+        title={grant?.running ? `Granting access… ${grant.done} of ${grant.total}` : grant && grant.issued.length ? "Temporary PINs" : "Portal access granted"}
         onClose={() => !grant?.running && setGrant(null)}
         footer={grant && !grant.running && (
           <>
@@ -197,6 +199,19 @@ export default function Employees() {
               <div className="note">
                 {grant.issued.length} employee{grant.issued.length === 1 ? "" : "s"} can now sign in. These PINs are shown only now and are not stored:
                 print the slips or save the Excel before you close this. They are valid until {until(grant)}.
+              </div>
+            )}
+            {!grant.running && grant.emailed.length > 0 && (
+              <div className="note">
+                {grant.emailed.length} employee{grant.emailed.length === 1 ? "" : "s"} emailed a sign-in link. Each opens the link and sets their own PIN.
+              </div>
+            )}
+            {!grant.running && grant.unsent.length > 0 && (
+              <div className="note">
+                <b>{grant.unsent.length} granted, but the email could not be sent just now.</b> Open each one and use Send sign-in email:
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {grant.unsent.map((r) => <li key={r.id}>{r.employee_code} {r.full_name}</li>)}
+                </ul>
               </div>
             )}
             {grant.failed.length > 0 && (

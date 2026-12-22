@@ -1,6 +1,6 @@
 # User Stories and Acceptance Criteria — Vendor Console (V01)
 
-Revision 1 · 22 December 2026. Status: **approved 22 December 2026; built.**
+Revision 2 · 22 December 2026: US-VC-03 added (asked for by the owner the same day). Revision 1 · 22 December 2026: US-VC-01, 02 approved and built.
 Sources: BRD v0.17 §4.3 (VC-R1–R12, VC-01–05), TB-01; VC-R13 and VC-R14 (BRD v0.18).
 
 Decisions taken 22 December 2026 (the vendor owner):
@@ -41,3 +41,18 @@ Source: VC-R14 (new), VC-R6.
 - **AC-VC-02.7** Client users never see the vendor log.
 
 **Not in this story:** client approval for support sign-in (VC-R6, VC-03) and vendor roles (VC-05), both still to come.
+
+### US-VC-03 Admin invitation sent by email through Firebase [C]
+As a **vendor admin**, I want a new organisation's first admin to get the invitation by email, so that I don't have to copy the link and send it myself.
+Source: VC-R11 (changed in BRD v0.18), UM-R3 (Firebase sign-in links). Decided 22 December 2026: through Firebase Authentication, not Zoho Mail.
+
+- **AC-VC-03.1** Given Firebase sign-in links are set up (FIREBASE_API_KEY) and no mail service is, when the vendor creates an organisation, then within a couple of minutes Firebase emails the first admin its standard sign-in email, and the link in it opens the invitation page (/accept-invite) for that admin.
+- **AC-VC-03.2** Given an Org Admin or HR Manager adds another admin user, then that user gets the same email.
+- **AC-VC-03.3** Given the admin has already accepted by the time the email would go, then no email is sent.
+- **AC-VC-03.4** The link and the Copy button stay on screen as before (Invite link on the organisation's tile); either way works until the 7 days run out or the admin accepts.
+- **AC-VC-03.5** After New organisation, the console says the email is on its way when it will be sent, and asks the vendor to send the link when it won't.
+- **AC-VC-03.6** Given a mail service is set up (SMTP or ZeptoMail), then the app's own invitation email is used instead.
+- **AC-VC-03.7** Given Firebase fails to send, then the email is retried (up to 10 attempts) and the link on screen still works.
+
+**Known limit:** the email is Firebase's sign-in template ("Sign in to …"), not an invitation-worded email. Its sender name and app name are set in the Firebase console (Authentication → Templates).
+**Not in this story:** Invite link on the tile shows the link again but does not send another email.

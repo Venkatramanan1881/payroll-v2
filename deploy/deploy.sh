@@ -104,12 +104,13 @@ if [ "$WHAT" = api ] || [ "$WHAT" = all ]; then
     # Daily backups (kept 14 days) and report exports (kept 1 day) go to these buckets; see deploy/README.md.
     release "$API" "$IMG" /health/ready --update-env-vars BACKUP_BUCKET=payroll-516415-backups,EXPORT_BUCKET=payroll-516415-exports
   else
-    # Staging: its own database and secrets; no email (no Firebase or mail settings), so it can never write to
-    # anyone. Background jobs run in-process while an instance is up (no Cloud Scheduler jobs for staging).
+    # Staging: its own database and secrets. Firebase sign-in links are on (since 22 December 2026, to test admin
+    # invitations, US-VC-03): Firebase emails only addresses typed into staging; no mail service is set.
+    # Background jobs run in-process while an instance is up (no Cloud Scheduler jobs for staging).
     WEB_URL="$(url_of "$WEB")"; WEB_URL="${WEB_URL:-https://$WEB-30571728972.$REGION.run.app}"
     gc run deploy "$API" --image "$IMG" --allow-unauthenticated --max-instances 1 --timeout 3600 --memory 512Mi \
       --cpu-boost --set-env-vars "RUST_LOG=info,APP_BASE_URL=$WEB_URL,OUTBOX_POLL_SECS=60,BACKUP_BUCKET=payroll-516415-backups-staging,EXPORT_BUCKET=payroll-516415-exports-staging" \
-      --set-secrets "DATABASE_URL=STAGING_DATABASE_URL:latest,JWT_SECRET=STAGING_JWT_SECRET:latest,TOTP_ENCRYPTION_KEY=STAGING_TOTP_ENCRYPTION_KEY:latest,JOBS_TOKEN=STAGING_JOBS_TOKEN:latest" \
+      --set-secrets "DATABASE_URL=STAGING_DATABASE_URL:latest,JWT_SECRET=STAGING_JWT_SECRET:latest,TOTP_ENCRYPTION_KEY=STAGING_TOTP_ENCRYPTION_KEY:latest,JOBS_TOKEN=STAGING_JOBS_TOKEN:latest,FIREBASE_API_KEY=FIREBASE_API_KEY:latest" \
       --quiet
   fi
 fi

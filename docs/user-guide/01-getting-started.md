@@ -16,7 +16,7 @@ There are two kinds of sign-in. Use the one that matches you.
 
 > **Example:** Priya, HR at Lakshmi Stores, types `priya@lakshmistores.in`, her password, and then the code `418 207` from her phone.
 
-The first time, you get an **invite link** by email or from your administrator. The link asks you to set a password and to scan a QR code with the authenticator app. After that you sign in as above.
+The first time, you get an **invite link** by email (subject "Sign in to …"; check spam if it doesn't arrive) or from your administrator. The link asks you to set a password and to scan a QR code with the authenticator app. After that you sign in as above.
 
 ### Employees (employee code and PIN)
 

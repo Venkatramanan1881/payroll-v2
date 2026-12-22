@@ -1,5 +1,6 @@
 # User Stories and Acceptance Criteria — Package 1: Employee Master
 
+Revision note · 22 December 2026 (BRD v0.18): US-EM-23 added (portal access needs an email; the invitation goes by email), approved by the owner the same day. AC-EM-19.2 and 19.3 changed to match.
 Revision note · 21 December 2026 (BRD v0.17): AC-EM-19.6 confirmed, AC-EM-19.6a (unlock), AC-EM-19.10 (idle sign-out, UM-R6) and AC-EM-02.8 added.
 Phase 0 artefact (SKILL.md §4). Revision 3 · 22 November 2026 · Status: **Approved at Gate 1 on 22 November 2026**, with proposed values EMQ-24 to EMQ-32 accepted.
 Revision 4 (BRD v0.12): mobile number mandatory; portal access per employee, default none (AC-EM-01.3, AC-EM-19.0).
@@ -313,6 +314,21 @@ Source: R10, R11, §14.
 - **AC-EM-22.1** R10: employee list and headcount by branch, department, category and type, as on a chosen date. (Days worked by branch arrives with Package 2.)
 - **AC-EM-22.2** R11: joiners and leavers for a period. (Onboarding/offboarding status is V3.)
 - **AC-EM-22.3** Reports respect the user's scope and export to spreadsheet. Large exports run in the background (TSD §7).
+
+### US-EM-23 Portal access needs an email; the invitation goes by email [C]
+As an **HR Manager**, I want each employee I give portal access to get a sign-in email, so that no PIN passes through my hands and nobody without an email gets an account they can't recover.
+Source: EM-R15, EM-R17, UM-R3 (changed in BRD v0.18), BR-EM-34. Decided 22 December 2026: email is required for portal access; no temporary PIN is shown when the email goes; employees who already had access without an email keep it, flagged.
+
+- **AC-EM-23.1** Given an employee with no email on file, when HR grants portal access (employee page, bulk grant or Add employee), then it is refused with "Add the employee's email first". In bulk grant the others are granted and those without email are listed.
+- **AC-EM-23.2** Given an email on file and Firebase sign-in links set up, when access is granted, then no PIN is shown; Firebase emails the employee a sign-in link; opening it signs them in and asks them to choose their own 6-digit PIN, without asking for a current PIN.
+- **AC-EM-23.3** On Add employee, portal access is off by default; when it is ticked the email field is required, and saving without one asks for it.
+- **AC-EM-23.4** Given an employee with portal access and an email, HR can **Send sign-in email** for a fresh link; their PIN is unchanged. **Reset PIN** for such an employee sends the link too, ends their sessions, and the employee chooses a new PIN after opening it.
+- **AC-EM-23.5** Given an expired or used link, the employee can ask for a new one on the sign-in page (**Forgot PIN? Sign in by email**).
+- **AC-EM-23.6** Each email sent is recorded in the audit log (grant, reset or sign-in email); the email address is not.
+- **AC-EM-23.7** No email goes to an employee who has left or whose access was removed (they have no account to sign in to).
+- **AC-EM-23.8** Given an employee with portal access, when anyone clears their email (HR edit, bulk upload or the employee's own contact edit), then it is refused: remove portal access first, or keep an email.
+- **AC-EM-23.9** Given an employee who had portal access before this rule and has no email, then they keep signing in with their PIN; the employee list and their page show **no email** so HR adds one; Reset PIN for them still shows a temporary PIN once.
+- **AC-EM-23.10** Given Firebase sign-in links are not set up (development, tests), then granting and resetting show a temporary PIN once, as before (the email rule still applies).
 
 ---
 

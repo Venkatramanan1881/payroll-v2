@@ -18,8 +18,8 @@ The buttons at the top are **Audit log**, **New plan** and **New organisation**.
 
 | To… | Do this |
 |---|---|
-| Add a client | **New organisation** → code, name, plan, employee limit, what happens over the limit, the first admin's email and name → save. Copy the invitation link and send it to the admin. |
-| Send the invitation again | On the organisation's tile → **Invite link** (shown until the admin accepts). |
+| Add a client | **New organisation** → code, name, plan, employee limit, what happens over the limit, the first admin's email and name → save. HRMS emails the admin a sign-in link within a couple of minutes; it opens their invitation. The link is also shown with **Copy**, so you can send it on WhatsApp too. |
+| Send the invitation again | On the organisation's tile → **Invite link** (shown until the admin accepts) → **Copy** and send it yourself. This does not send another email. |
 | Change plan or limit | Organisations table → **Edit**. |
 | Stop a client using HRMS | **Suspend**, with a reason. Their punches are still stored; their users can only view. **Reactivate** brings them back. |
 | Help a client | **Log in** opens the organisation as its first admin for one hour. Every sign-in is written to the client's audit log. |

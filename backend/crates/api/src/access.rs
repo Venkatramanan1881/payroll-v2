@@ -8,7 +8,7 @@
 use crate::ctx::{if_match, stale, Ctx};
 use crate::employees::{check_item, query_pairs, Tx};
 use crate::error::{parse, ApiResult, Body};
-use axum::extract::{Path, RawQuery};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
@@ -430,7 +430,7 @@ struct NewUser {
 }
 
 /// R6: an invited admin user. They set a password and authenticator through A7.
-pub async fn user_create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
+pub async fn user_create(State(state): State<crate::AppState>, mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> ApiResult<Response> {
     ctx.scope("access.role.assign")?;
     if let Some((s, b)) = ctx.idempotency_begin(&headers, "POST /v1/access/users", &raw).await? {
         return Ok(replay(s, b));
@@ -476,8 +476,8 @@ pub async fn user_create(mut ctx: Ctx, headers: HeaderMap, Body(raw): Body) -> A
     ctx.audit("access.role.assign", "user", id, None, Some(doc.clone()), None).await?;
     // The invitation link is made by the sender (auth::issue_invite_token), so no token is ever stored.
     ctx.event("AdminInvited", "user", id, json!({ "user_id": id })).await?;
-    // shortcut: emailed is false until the email service exists; the event above is what it will send from.
-    doc["invitation"] = json!({ "emailed": false });
+    // Sent by the outbox (J4): by the mailer, or as a Firebase sign-in link (US-VC-03).
+    doc["invitation"] = json!({ "emailed": state.mailer.is_on() || state.email_links.is_some() });
     ctx.idempotency_finish(&headers, 201, &doc).await?;
     ctx.commit().await?;
     Ok(crate::employees::employee_response(StatusCode::CREATED, doc))

@@ -31,9 +31,11 @@ export default function NewEmployee() {
   const [job, setJob] = useState<Job>({});
   const [opening, setOpening] = useState(false);
   const canPortal = can("employee.pin.issue");
-  const [portal, setPortal] = useState(true);
+  // BR-EM-34: portal access needs an email, so it is off until HR ticks it (most shop staff have no email).
+  const [portal, setPortal] = useState(false);
+  const [needEmail, setNeedEmail] = useState(false);
   type Made = { id: string; employee_code: string; full_name: string; master_branch?: any };
-  const [pin, setPin] = useState<{ e: Made; pin?: string; expires_at?: string; why?: string } | null>(null);
+  const [pin, setPin] = useState<{ e: Made; pin?: string; expires_at?: string; why?: string; emailed?: boolean; email?: string } | null>(null);
   // After the PIN (if any): the joiner pop-up for mid-period joiners, else the new record.
   const next = (r: Made) => {
     // A mid-month or mid-year joiner: ask HR how much leave the first stretch gets before opening the record.
@@ -43,8 +45,10 @@ export default function NewEmployee() {
   };
   const pf = (k: string) => ({ value: p[k] ?? "", onChange: (ev: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setP({ ...p, [k]: ev.target.value }) });
 
-  const save = () =>
-    act
+  const save = () => {
+    if (canPortal && portal && !(p.email ?? "").trim()) return setNeedEmail(true);
+    setNeedEmail(false);
+    return act
       .run(() =>
         api("/employees", {
           body: {
@@ -60,13 +64,15 @@ export default function NewEmployee() {
         // The employee is saved either way; a refused grant is shown, and can be retried on the Portal & sign-in tab.
         setOpening(true);
         try {
-          const g = await api<{ temporary_pin: string; expires_at: string }>(`/employees/${r.id}/portal-access`, { body: { send_email: false } });
-          setPin({ e: r, pin: g.temporary_pin, expires_at: g.expires_at });
+          const g = await api<{ temporary_pin: string | null; expires_at: string | null; emailed: boolean; delivery: string }>(`/employees/${r.id}/portal-access`, { body: { send_email: false } });
+          if (g.delivery === "link") setPin({ e: r, emailed: g.emailed, email: (p.email ?? "").trim() });
+          else setPin({ e: r, pin: g.temporary_pin!, expires_at: g.expires_at! });
         } catch (x: any) {
           setPin({ e: r, why: x?.detail ?? x?.title ?? x?.message ?? "Failed" });
         }
         setOpening(false);
       });
+  };
 
   const err = act.error;
   // Stays on until the new employee page opens, so the button never looks idle in between.
@@ -95,6 +101,13 @@ export default function NewEmployee() {
             </p>
             <div style={{ fontSize: 32, letterSpacing: 6, fontFamily: "monospace" }}>{pin.pin}</div>
           </div>
+        )}
+        {pin?.email && (
+          <p style={{ margin: 0 }}>
+            {pin.emailed
+              ? <>{pin.e.full_name} (code {pin.e.employee_code}) has portal access. A sign-in email is on its way to <b>{pin.email}</b>: they open the link and choose their own PIN.</>
+              : <>{pin.e.full_name} has portal access, but the sign-in email could not be sent just now. Use <b>Send sign-in email</b> on the employee&apos;s page in a few minutes.</>}
+          </p>
         )}
         {pin?.why && (
           <p style={{ margin: 0 }}>
@@ -139,7 +152,7 @@ export default function NewEmployee() {
           </Field>
         </Section>
         <Section title="Contact & address" desc="How to reach the employee, and who to call in an emergency.">
-          <Field label="Email" name="personal.email" error={err} required={must("email")}>
+          <Field label="Email" name="personal.email" error={err} required={must("email") || (canPortal && portal)}>
             <input type="email" {...pf("email")} placeholder="name@example.com" />
           </Field>
           <Field label="Emergency contact name" name="personal.emergency_contact_name" error={err} required={must("emergency_contact_name")}>
@@ -169,11 +182,12 @@ export default function NewEmployee() {
           <JobFields value={job} onChange={(k, v) => setJob((j) => ({ ...j, [k]: v }))} error={err} prefix="job." required={[...JOB_REQUIRED, ...extra]} />
         </Section>
         {canPortal && (
-          <Section title="Employee portal" desc="Lets the employee sign in to the employee portal and app with their employee code and a PIN.">
+          <Section title="Employee portal" desc="Lets the employee sign in to the employee portal and app. Portal access needs an email.">
             <label className="check" style={{ gridColumn: "1 / -1" }}>
-              <input type="checkbox" checked={portal} onChange={(x) => setPortal(x.target.checked)} />
-              Give portal access: a temporary PIN (valid 7 days) is shown after saving
+              <input type="checkbox" checked={portal} onChange={(x) => { setPortal(x.target.checked); setNeedEmail(false); }} />
+              Give portal access: the employee is emailed a sign-in link after saving
             </label>
+            {needEmail && <div className="note" style={{ gridColumn: "1 / -1" }}>Add the employee&apos;s email above, or untick portal access.</div>}
           </Section>
         )}
         <div className="form-foot">

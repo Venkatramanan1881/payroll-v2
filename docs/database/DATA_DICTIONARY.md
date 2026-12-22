@@ -598,6 +598,25 @@ Rule: exactly one of branch_id / department_id. API: I, D.
 | correlation_id | uuid | | one id per request |
 
 Lifecycle: insert-only. Triggers refuse UPDATE, DELETE and TRUNCATE for every role. API: I.
+Vendor read (0039): `app_vendor` may SELECT every organisation's rows (policy `vendor_read`), for the vendor audit log (VC-R13).
+
+### 5.2 `vendor_audit_log` (0039) — vendor role only
+**PK** `id` (bigint identity). Not per organisation: holds vendor actions, including those about no organisation (plans).
+
+| Column | Type | Null | Default / rule |
+|---|---|---|---|
+| id | bigint | NN | PK, generated |
+| occurred_at | timestamptz | NN | now() |
+| vendor_user_id | uuid | NN | FK → vendor_users |
+| action | text | NN | `plan.create`, `org.suspend`, `audit.search`, … |
+| target_type | text | NN | plan / organisation / audit_log |
+| target_id | uuid | | |
+| org_id | uuid | | FK → organisations; the organisation concerned, if any |
+| old_values, new_values | jsonb | | never secrets; for searches, the filters |
+| reason | text | | |
+| correlation_id | uuid | | one id per request |
+
+Lifecycle: insert-only (reject_change triggers). RLS on, one policy for `app_vendor`; client roles have no grant. API: I (vendor routes).
 
 ### 5.2 `outbox_events` — RLS (dispatcher sees all organisations)
 **PK** `id` (bigint identity).
@@ -628,4 +647,5 @@ Lifecycle: **pending** (`dispatched_at` NULL) → **sent**. API: I. Dispatcher: 
 | `org_id_for_admin_email(text)` | uuid | app_api | Admin sign-in |
 | `active_org_ids()` | set of uuid | app_api | Timed jobs fan out per organisation |
 | `provision_organisation(vendor_user, short_code, name, plan, limit, behaviour, admin_email, admin_name)` | uuid | app_vendor | Creates the org, default payroll group, 4 roles, 6 exit reasons, the first Org Admin (invited) and an audit entry |
+| `audit_actor_names(uuid[])` | id, display_name, kind | app_vendor | Names and kind of organisation users in the audit log (0039, VC-R13); nothing else about them |
 | `client_tables_without_rls()` | table names | CI | Must return nothing |

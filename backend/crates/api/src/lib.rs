@@ -41,6 +41,7 @@ pub mod shifts;
 pub mod shop;
 pub mod status;
 pub mod vendor;
+pub mod vendor_audit;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::HeaderValue;
@@ -174,6 +175,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/employee-imports/{id}/errors", get(imports::errors))
         .route("/v1/files/import-errors/{token}", get(imports::errors_file))
         .route("/v1/vendor/dashboard", get(vendor::dashboard))
+        .route("/v1/vendor/audit", get(vendor_audit::audit))
+        .route("/v1/vendor/audit/export", get(vendor_audit::audit_export))
+        .route("/v1/vendor/audit/vendor-actions", get(vendor_audit::vendor_actions))
+        .route("/v1/vendor/audit/options", get(vendor_audit::options))
         .route("/v1/vendor/plans", get(vendor::plans).post(vendor::plan_create))
         .route("/v1/vendor/plans/{id}", patch(vendor::plan_patch))
         .route("/v1/vendor/organisations", get(vendor::list).post(vendor::create))

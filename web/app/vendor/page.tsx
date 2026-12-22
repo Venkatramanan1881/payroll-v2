@@ -172,6 +172,7 @@ export default function Vendor() {
         <PageHead
           title="Organisations"
         >
+          <Button icon="history" onClick={() => router.push("/vendor/audit")}>Audit log</Button>
           <Button icon="add" onClick={() => { act.setError(null); setPlanForm({ ...blankPlan }); }}>New plan</Button>
           <Button
             icon="add"

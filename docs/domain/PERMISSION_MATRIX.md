@@ -33,13 +33,13 @@ Every operation is checked in the backend on every request. Hiding a button is n
 | `report.r10` | Employee list and headcount | — | ✔ | S | Chain | — |
 | `report.r11` | Joiners and leavers | — | ✔ | S | Chain | — |
 | `report.export` | Export a report to spreadsheet | — | ✔ | S | — | — |
-| `audit.view` | View the audit trail | — | ✔ | S | — | — |
+| `audit.view` | View the audit trail | ✔ every organisation, read-only, each search logged (VC-R13) | ✔ | S | — | — |
 | `support.access` | Open an organisation's data for support (VC-R6) | ✔ with the Org Admin's approval, time-limited 🔒 | approves 🔒 | — | — | — |
 
 ## Fixed rules (🔒)
 
 1. No one approves a request they raised (BR-07, BR-EM-16).
-2. The vendor never sees employee data except through approved, time-limited support access, which is logged and visible to the client (TB-01, VC-R6).
+2. The vendor never sees employee data except through approved, time-limited support access, which is logged and visible to the client (TB-01, VC-R6), and the read-only vendor audit log, where every search and export is written to the vendor log (VC-R13, VC-R14; added 22 December 2026).
 3. The last Org Admin can't lose the role (BR-EM-29).
 4. No one can grant a permission or scope wider than their own (BR-EM-29).
 5. Employees act only on their own record.

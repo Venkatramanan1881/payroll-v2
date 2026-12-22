@@ -303,6 +303,19 @@ Row rules: same validation as E5/E6/E8; an update row needs `effective_from` for
 
 Vendor sign-in (email, password, authenticator) mirrors A5–A6 under `/vendor/auth`.
 
+V1–V4, plan create/edit and the organisation sign-in and invite link also write `vendor_audit_log` in the same transaction (US-VC-02, added 22 December 2026, migration 0039).
+
+### 9.1 Vendor audit (US-VC-01, US-VC-02; BRD v0.18 VC-R13, VC-R14) — added 22 December 2026
+
+| # | Route | Request → Response | Notes |
+|---|---|---|---|
+| VA1 | `GET /vendor/audit` | query `org_id` (repeat or comma list; empty = all), `from`, `to` (India dates, both included), `action`, `actor_kind` (`user` \| `vendor` \| `system`), `actor_id`, `target_type`, `target_id`, `limit` (1–200, default 100), `before` → `{items:[{id, occurred_at, organisation:{id, short_code, name}, actor_kind, actor_id, actor_name, actor_user_kind, action, target_type, target_id, old_values, new_values, reason, correlation_id}], next_before}` | Newest first. `range_too_wide` (422) when no organisation is chosen and from–to covers more than 92 days. `unknown_field`, `invalid_value` (422). The first page (no `before`) writes `audit.search` with the filters to the vendor log |
+| VA2 | `GET /vendor/audit/export` | the VA1 filters (no `limit`, `before`) → `.xlsx` | Columns: time (India), org code, organisation, actor, actor type, action, target type, target id, reason, before, after, correlation id. `too_many_rows` (422) over 50,000. Writes `audit.export` with the filters and row count |
+| VA3 | `GET /vendor/audit/vendor-actions` | query `from`, `to`, `vendor_user_id`, `action`, `org_id`, `limit`, `before` → `{items:[{id, occurred_at, vendor_user:{id, name, email}, action, target_type, target_id, organisation?, plan?, old_values, new_values, reason, correlation_id}], next_before}` | The vendor log, newest first |
+| VA4 | `GET /vendor/audit/options` | → `{actions, target_types, vendor_actions, vendor_users}` | Values for the filter lists |
+
+All four refuse client tokens (401: the vendor extractor accepts vendor tokens only). Vendor log actions: `org.create`, `org.update`, `org.suspend`, `org.reactivate`, `org.invite_link`, `support.sign_in`, `plan.create`, `plan.update`, `plan.retire`, `plan.reactivate`, `audit.search`, `audit.export`.
+
 ---
 
 ## 10. Internal job routes (`/internal`) — Cloud Tasks only

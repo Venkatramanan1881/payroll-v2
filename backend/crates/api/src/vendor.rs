@@ -73,9 +73,45 @@ impl FromRequestParts<AppState> for Vendor {
     }
 }
 
+/// What one vendor log entry records (US-VC-02).
+pub(crate) struct VLog<'a> {
+    pub action: &'a str,
+    pub target_type: &'a str,
+    pub target_id: Option<Uuid>,
+    pub org: Option<Uuid>,
+    pub old: Option<Value>,
+    pub new: Option<Value>,
+    pub reason: Option<&'a str>,
+}
+
 impl Vendor {
-    /// Audit row in the organisation's log, actor `vendor`. Leaves the transaction as `app_api`.
+    /// Row in the vendor log (US-VC-02), in this transaction. Leaves the transaction as `app_vendor`.
+    pub(crate) async fn vlog(&mut self, e: VLog<'_>) -> ApiResult<()> {
+        sqlx::query("SET LOCAL ROLE app_vendor").execute(&mut *self.tx).await?;
+        sqlx::query(
+            "INSERT INTO app.vendor_audit_log (vendor_user_id, action, target_type, target_id, org_id,
+                                               old_values, new_values, reason, correlation_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(self.id)
+        .bind(e.action)
+        .bind(e.target_type)
+        .bind(e.target_id)
+        .bind(e.org)
+        .bind(e.old)
+        .bind(e.new)
+        .bind(e.reason)
+        .bind(CORRELATION_ID.try_with(|c| c.parse::<Uuid>().ok()).ok().flatten())
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Audit row in the organisation's log, actor `vendor`, and the same action in the vendor log
+    /// (AC-VC-02.2). Leaves the transaction as `app_api`.
     async fn audit(&mut self, org: Uuid, action: &str, old: Option<Value>, new: Option<Value>, reason: Option<&str>) -> ApiResult<()> {
+        let entry = VLog { action, target_type: "organisation", target_id: Some(org), org: Some(org), old: old.clone(), new: new.clone(), reason };
+        self.vlog(entry).await?;
         as_tenant(&mut self.tx, org).await?;
         sqlx::query(
             "INSERT INTO app.audit_log (org_id, actor_kind, actor_id, action, target_type, target_id,
@@ -277,6 +313,11 @@ pub async fn create(State(state): State<AppState>, mut v: Vendor, Body(raw): Bod
         .bind(email)
         .bind(admin)
         .fetch_one(&mut *v.tx)
+        .await?;
+    // provision_organisation wrote the organisation's own org.create entry; this is the vendor's copy.
+    let created = json!({ "short_code": code, "name": name, "plan_id": req.plan_id, "employee_limit": req.employee_limit,
+                          "limit_behaviour": req.limit_behaviour, "admin_email": email, "admin_name": admin });
+    v.vlog(VLog { action: "org.create", target_type: "organisation", target_id: Some(org), org: Some(org), old: None, new: Some(created), reason: None })
         .await?;
     as_tenant(&mut v.tx, org).await?;
     let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM app.users WHERE kind = 'admin' AND state = 'invited'")
@@ -526,8 +567,12 @@ struct NewPlan {
     includes_mobile_app: bool,
 }
 
-// shortcut: plan changes have no audit row: audit_log is per organisation and a plan belongs to none.
-// They are logged instead; add a platform audit table if vendor actions need a stored trail.
+/// The plan fields a vendor log entry keeps (not the live counts).
+fn plan_fields(d: &Value) -> Value {
+    json!({ "code": d["code"], "name": d["name"], "includes_mobile_app": d["includes_mobile_app"], "state": d["state"] })
+}
+
+/// Plans belong to no organisation, so their changes go in the vendor log only (AC-VC-02.1).
 pub async fn plan_create(mut v: Vendor, Body(raw): Body) -> ApiResult<Response> {
     let req: NewPlan = parse(raw)?;
     let code = req.code.trim().to_lowercase();
@@ -550,6 +595,8 @@ pub async fn plan_create(mut v: Vendor, Body(raw): Body) -> ApiResult<Response> 
         .fetch_one(&mut *v.tx)
         .await?;
     let doc = plan_doc(&mut v.tx, id).await?;
+    let new = plan_fields(&doc);
+    v.vlog(VLog { action: "plan.create", target_type: "plan", target_id: Some(id), org: None, old: None, new: Some(new), reason: None }).await?;
     v.tx.commit().await?;
     tracing::info!(vendor_user = %v.id, plan = %id, code, "plan created");
     Ok((StatusCode::CREATED, Json(doc)).into_response())
@@ -577,6 +624,7 @@ pub async fn plan_patch(mut v: Vendor, Path(id): Path<Uuid>, Body(raw): Body) ->
     if !errs.is_empty() {
         return Err(AppError::validation(errs).into());
     }
+    let old = plan_fields(&plan_doc(&mut v.tx, id).await?);
     let done = sqlx::query(
         "UPDATE app.plans SET name = coalesce($2, name), includes_mobile_app = coalesce($3, includes_mobile_app),
            state = coalesce($4::app.item_state, state), updated_at = now() WHERE id = $1",
@@ -591,6 +639,15 @@ pub async fn plan_patch(mut v: Vendor, Path(id): Path<Uuid>, Body(raw): Body) ->
         return Err(AppError::not_found().into());
     }
     let doc = plan_doc(&mut v.tx, id).await?;
+    let new = plan_fields(&doc);
+    if new != old {
+        let action = match (old["state"].as_str(), new["state"].as_str()) {
+            (Some("active"), Some("inactive")) => "plan.retire",
+            (Some("inactive"), Some("active")) => "plan.reactivate",
+            _ => "plan.update",
+        };
+        v.vlog(VLog { action, target_type: "plan", target_id: Some(id), org: None, old: Some(old), new: Some(new), reason: None }).await?;
+    }
     v.tx.commit().await?;
     tracing::info!(vendor_user = %v.id, plan = %id, "plan updated");
     Ok(Json(doc).into_response())

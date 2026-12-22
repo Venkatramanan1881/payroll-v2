@@ -1,7 +1,7 @@
 # Requirements Traceability
 
 SKILL.md §8 chain: requirement → capability → story → acceptance criteria → business rule → domain concept → state transition → DB constraint → API → implementation → test.
-Phase 0 fills the first five columns. Later phases add the rest. Revision 4 · 21 December 2026: BRD v0.17 rows added (written after the build).
+Phase 0 fills the first five columns. Later phases add the rest. Revision 5 · 22 December 2026: BRD v0.18 vendor audit rows added. Revision 4 · 21 December 2026: BRD v0.17 rows added (written after the build).
 Revision 3 · 24 November 2026: Package 2 Phase 0 rows added. Revision 2 · sources BRD v0.10, TSD v0.4.
 
 ## Package 1 — Employee Master
@@ -143,3 +143,9 @@ Story → route coverage: `../api/API_CONTRACTS/package1-employee-master.md` §1
 | RV, UL-01, UL-02 | US-LV-12 | AC-LV-12.1–2 | — | daily review, `days.rs` | — |
 | LV-01 | US-LV-13 | AC-LV-13.1 | — | `days.rs` punch_on_leave | — |
 
+## Added 22 December 2026 (BRD v0.18, vendor audit)
+
+| BRD | Story | AC | Built in | Test |
+|---|---|---|---|---|
+| VC-R13, TB-01 | US-VC-01 | AC-VC-01.1–9 | migration 0039 (`vendor_read` policy, `app.audit_actor_names`), `api/vendor_audit.rs` VA1, VA2, VA4; web `/vendor/audit` | staging check |
+| VC-R14 | US-VC-02 | AC-VC-02.1–7 | migration 0039 (`vendor_audit_log`), `vendor.rs` `vlog` (plans, organisations, sign-in, invite link), `vendor_audit.rs` VA3 | staging check |

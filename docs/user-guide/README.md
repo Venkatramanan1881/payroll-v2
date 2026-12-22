@@ -1,7 +1,7 @@
 # HRMS User Guide
 
-**For:** HR staff, store managers, supervisors and employees who use HRMS every day.
-**Version:** 1.0 · 21 December 2026 · matches HRMS as live on payroll.probeyond.in.
+**For:** HR staff, store managers, supervisors and employees who use HRMS every day, and (chapter 16) the HRMS team.
+**Version:** 1.1 · 22 December 2026 · matches HRMS as live on payroll.probeyond.in.
 
 ---
 
@@ -54,6 +54,7 @@ All examples use a made-up shop, **Lakshmi Stores** (organisation code **LKS**),
 | 13 | [Common problems and fixes](13-common-problems.md) | something doesn't look right |
 | 14 | [Words used in HRMS](14-glossary.md) | meet a word you don't know |
 | 15 | [A month with HRMS](15-a-month-with-hrms.md) | want the whole routine on one page |
+| 16 | [For the vendor: the vendor console](16-vendor-console.md) | work for the HRMS team: organisations, plans, the audit log |
 
 ---
 

@@ -15,6 +15,8 @@
 | **Data** | Bulk import, data backups, audit log. |
 | **Appearance** | Your own colour theme and light or dark mode. |
 
+The **audit log** lists every change made in your organisation: who made it, when, and what it was before and after. Nobody can change or delete it. Org Admins see all of it; HR Managers see the entries for employees they look after. Your software vendor can also read it, to help you when something goes wrong.
+
 Every setting has an **ⓘ** with a plain explanation and an example. Settings are kept as **versions** with a start date, so old days keep the rules they were counted with.
 
 ## 11.2 Users
